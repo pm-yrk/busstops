@@ -25,7 +25,7 @@ jobs:
       - name: Inspect only the probe invocations
         run: |
           tail_file=$(mktemp)
-          timeout 100s npx --no-install wrangler tail --config apps/worker/wrangler.toml --env preview --format json > "$tail_file" 2>&1 &
+          timeout 65s npx --no-install wrangler tail --config apps/worker/wrangler.toml --env preview --format json > "$tail_file" 2>&1 &
           tail_pid=$!
           sleep 8
           base='https://busstops-api-preview.paulmurrin13.workers.dev/v1/map?layer=stops&zoom=15'
@@ -57,6 +57,20 @@ jobs:
               reasons = [label for label, pattern in patterns.items() if re.search(pattern, error, re.I)]
               if not reasons and "Request failed" in error:
                   reasons = ["internal error outside standard categories"]
+                  vocabulary = set(("checksum mismatch refusing to serve a corrupted artifact line length limit " +
+                      "bytes stream failed internal error storage get bucket request from unhandled exception " +
+                      "too long unsupported resource unavailable server read network operation code no body " +
+                      "access denied account suspended disabled connection reset response failed quota " +
+                      "reached exceeded pending interrupted cancelled unknown invalid value after before " +
+                      "expected could not fetch closed timed out error type billing payment class free " +
+                      "metered budget due because or for in on the this of with must be is was has been").split())
+                  for entry in record.get("logs", []):
+                      parts = entry.get("message", [])
+                      if isinstance(parts, list) and parts and parts[0] == "Request failed":
+                          for item in parts[1:]:
+                              if isinstance(item, dict) and item.get("path") == "/v1/map":
+                                  words = re.findall(r"[a-z0-9]+", str(item.get("message", "")).lower())
+                                  print("Sanitised error text:", " ".join(w if w in vocabulary else "[redacted]" for w in words[:35]))
               print(f"Outcome: {record.get('outcome')}, stop read result: {', '.join(reasons) or 'no caught error'}")
           print(f"Matched {matched} probe invocations.")
           PY
