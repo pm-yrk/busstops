@@ -1,0 +1,62 @@
+name: Diagnose preview map stop reads
+
+on:
+  push:
+    branches: [claude/bus-stops-platform-build-f7qztb]
+    paths: [.github/workflows/preview-stop-probe.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  stop-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Inspect only the probe invocations
+        run: |
+          tail_file=$(mktemp)
+          timeout 30s npx --no-install wrangler tail --config apps/worker/wrangler.toml --env preview --format json > "$tail_file" 2>&1 &
+          tail_pid=$!
+          sleep 8
+          base='https://busstops-api-preview.paulmurrin13.workers.dev/v1/map?layer=stops&zoom=15'
+          for box in '-1.55400,53.79000,-1.52400,53.80600' '-1.54650,53.79400,-1.53150,53.80200' '-1.13000,53.92600,-1.09000,53.94000'; do
+            curl -sS -o /dev/null -w 'Stop request returned HTTP %{http_code}\n' --max-time 5 "$base&bbox=$box&stop_probe=${GITHUB_RUN_ID}" || true
+          done
+          wait "$tail_pid" || true
+          python - "$tail_file" <<'PY'
+          import json, os, re, sys
+          records = re.findall(r"^\{\n.*?^\}", open(sys.argv[1]).read(), flags=re.M | re.S)
+          matched = 0
+          patterns = {
+              "cross-request I/O": r"Cannot perform I/O on behalf of a different request|different request context|different request",
+              "cancelled or hung I/O": r"canceled|cancelled|hung|never generate",
+              "subrequest limit": r"too many subrequests|subrequest limit",
+              "object storage failure": r"R2_|R2Error|R2 bucket",
+              "corrupt JSON": r"Unexpected token|Unexpected end of JSON|JSON\.parse",
+              "missing property": r"Cannot read properties|Cannot destructure|is not iterable|is not a function",
+              "binding mismatch": r"is not defined|Illegal invocation",
+              "range error": r"RangeError|Invalid array length|Maximum call stack",
+          }
+          for raw in records:
+              record = json.loads(raw)
+              url = record.get("event", {}).get("request", {}).get("url", "")
+              if "stop_probe=" + os.environ["GITHUB_RUN_ID"] not in url:
+                  continue
+              matched += 1
+              error = json.dumps([record.get("logs"), record.get("exceptions")])
+              reasons = [label for label, pattern in patterns.items() if re.search(pattern, error, re.I)]
+              if not reasons and "Request failed" in error:
+                  reasons = ["internal error outside standard categories"]
+              print(f"Outcome: {record.get('outcome')}, stop read result: {', '.join(reasons) or 'no caught error'}")
+          print(f"Matched {matched} probe invocations.")
+          PY
