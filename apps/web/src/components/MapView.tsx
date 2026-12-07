@@ -47,6 +47,8 @@ const SOURCES = {
   selected: "busstops-selected-vehicle",
 } as const;
 
+const EXPLORE_INTENT: MapIntent = { kind: "explore" };
+
 export interface MapViewProps {
   bounds: Bounds;
   stops: readonly MapStopSummary[];
@@ -140,7 +142,7 @@ export function MapView({
   focus = null,
   showStops,
   showVehicles,
-  intent = { kind: "explore" },
+  intent = EXPLORE_INTENT,
   degraded = false,
   userLocation = null,
   selectedVehicleOverlay = null,
@@ -354,12 +356,27 @@ export function MapView({
     const map = mapRef.current;
     if (!map || !ready) return;
     (map.getSource(SOURCES.stops) as maplibregl.GeoJSONSource | undefined)?.setData(stopData);
+  }, [ready, stopData]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
     (map.getSource(SOURCES.vehicles) as maplibregl.GeoJSONSource | undefined)?.setData(vehicleData);
+  }, [ready, vehicleData]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
     (map.getSource(SOURCES.user) as maplibregl.GeoJSONSource | undefined)?.setData(userData);
+  }, [ready, userData]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
     (map.getSource(SOURCES.selected) as maplibregl.GeoJSONSource | undefined)?.setData(
       selectedData,
     );
-  }, [ready, stopData, vehicleData, userData, selectedData]);
+  }, [ready, selectedData]);
 
   /*
    * "Show whole route", applied once per press.

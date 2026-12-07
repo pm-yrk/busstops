@@ -22,7 +22,11 @@ import { MapView } from "../components/MapView.js";
 import { fetchMapWithFallback } from "../lib/map-fallback.js";
 import { SelectedStopBoard } from "../components/SelectedStopBoard.js";
 import { SelectedVehicleBoard } from "../components/SelectedVehicleBoard.js";
-import { describeEmptyVehicles, emptyVehicleReason } from "../components/mapLayers.js";
+import {
+  describeEmptyVehicles,
+  emptyVehicleReason,
+  type MapIntent,
+} from "../components/mapLayers.js";
 import { DataAge, EmptyState, ServiceBanner, StateLozenge } from "../components/primitives.js";
 import "./LiveMapPage.css";
 import { PixelSectionHeading } from "../components/pixel/PixelSectionHeading.js";
@@ -260,8 +264,12 @@ export function LiveMapPage() {
    * array identity on every render, which would rebuild the selected bus's route features on every
    * tick of the map's refresh ticker.
    */
-  const stops = useMemo(() => response?.data.stops ?? [], [response]);
-  const vehicles = useMemo(() => response?.data.vehicles ?? [], [response]);
+  const stops = useMemo(() => stopResponse?.data.stops ?? [], [stopResponse]);
+  const vehicles = useMemo(() => busResponse?.data.vehicles ?? [], [busResponse]);
+  const intent = useMemo<MapIntent | undefined>(
+    () => (selectedStop ? { kind: "stop", atcoCode: selectedStop } : undefined),
+    [selectedStop],
+  );
 
   /*
    * One lookup for the selected bus, shared by the card and the map.
@@ -459,52 +467,6 @@ export function LiveMapPage() {
       </div>
 
       <div className="live-map__body">
-        {response && <ServiceBanner meta={response.meta} />}
-
-        {loading && !response && <LoadingBus label="Loading the live map" />}
-
-        {/*
-         * A failed data request is a notice beside the map, not instead of it.
-         *
-         * This was an `ErrorState` *replacing* the whole canvas, so one refused `/v1/map` left the
-         * page with no basemap, no attribution, no stops and nothing to click — the deployed sweep
-         * measured 0 bytes of rendered map and 0 stops drawn. The basemap and the camera do not
-         * depend on our API at all, and a person can still pan, zoom and read where they are while
-         * we retry. So the map stays and this says what is missing.
-         */}
-        {error && !response && (
-          <div className="live-map__notice state-block state-block--error" role="status">
-            <p>
-              {error instanceof ApiError && error.code === "bbox_too_large"
-                ? "That area is too large to load at once. Zoom in and the map will update."
-                : "We could not load stops and buses for this area. The map below is still yours to " +
-                  "move. You can retry here or zoom in to load a smaller area."}
-            </p>
-            <button type="button" className="button button--secondary" onClick={reload}>
-              Try again
-            </button>
-          </div>
-        )}
-
-        {/*
-         * Narrowed means the Worker refused the full view twice and answered for a quarter of it.
-         * Said out loud, because a map that silently covers less than the screen is a map that
-         * looks like a part of England with no buses in it.
-         */}
-        {missing && response && (
-          <p className="live-map__notice small" role="status">
-            We could only load part of this view. {missing} are temporarily unavailable.{" "}
-            <button type="button" className="button button--secondary" onClick={reload}>
-              Try again
-            </button>
-          </p>
-        )}
-        {(stopOutcome?.narrowed || busOutcome?.narrowed) && (
-          <p className="live-map__notice small" role="status">
-            Some results cover only the middle of this view. Zoom in to load more detail.
-          </p>
-        )}
-
         {
           <>
             <div className="live-map__canvas">
@@ -516,9 +478,7 @@ export function LiveMapPage() {
                 selectedStopId={selectedStop}
                 selectedVehicleRef={selectedVehicle}
                 degraded={response?.data.degraded ?? false}
-                intent={
-                  selectedStop ? { kind: "stop", atcoCode: selectedStop } : { kind: "explore" }
-                }
+                intent={intent}
                 showStops={layers.stops}
                 showVehicles={layers.vehicles}
                 userLocation={location}
@@ -609,6 +569,52 @@ export function LiveMapPage() {
                 />
               )}
             </div>
+
+            {response && <ServiceBanner meta={response.meta} />}
+
+            {loading && !response && <LoadingBus label="Loading the live map" />}
+
+            {/*
+             * A failed data request is a notice beside the map, not instead of it.
+             *
+             * This was an `ErrorState` *replacing* the whole canvas, so one refused `/v1/map` left the
+             * page with no basemap, no attribution, no stops and nothing to click — the deployed sweep
+             * measured 0 bytes of rendered map and 0 stops drawn. The basemap and the camera do not
+             * depend on our API at all, and a person can still pan, zoom and read where they are while
+             * we retry. So the map stays and this says what is missing.
+             */}
+            {error && !response && (
+              <div className="live-map__notice state-block state-block--error" role="status">
+                <p>
+                  {error instanceof ApiError && error.code === "bbox_too_large"
+                    ? "That area is too large to load at once. Zoom in and the map will update."
+                    : "We could not load stops and buses for this area. The map below is still yours to " +
+                      "move. You can retry here or zoom in to load a smaller area."}
+                </p>
+                <button type="button" className="button button--secondary" onClick={reload}>
+                  Try again
+                </button>
+              </div>
+            )}
+
+            {/*
+             * Narrowed means the Worker refused the full view twice and answered for a quarter of it.
+             * Said out loud, because a map that silently covers less than the screen is a map that
+             * looks like a part of England with no buses in it.
+             */}
+            {missing && response && (
+              <p className="live-map__notice small" role="status">
+                We could only load part of this view. {missing} are temporarily unavailable.{" "}
+                <button type="button" className="button button--secondary" onClick={reload}>
+                  Try again
+                </button>
+              </p>
+            )}
+            {(stopOutcome?.narrowed || busOutcome?.narrowed) && (
+              <p className="live-map__notice small" role="status">
+                Some results cover only the middle of this view. Zoom in to load more detail.
+              </p>
+            )}
 
             {/*
               The list is the map's equal, not its fallback: it carries the same objects in the

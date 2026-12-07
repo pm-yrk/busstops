@@ -158,3 +158,47 @@ test("shows stops independently when live buses are unavailable", async ({ page 
   await expect(page.getByText(/Live buses are temporarily unavailable/i)).toBeVisible();
   await expect(page.getByRole("heading", { name: "Stops in view" })).toBeVisible();
 });
+
+test("refreshes only buses while the map is stationary", async ({ page }) => {
+  await page.clock.install();
+  await page.addInitScript((style) => {
+    (globalThis as { __busstopsMapStyle?: unknown }).__busstopsMapStyle = style;
+  }, GLYPHLESS_STYLE);
+  await mockApi(page, { "/v1/map": MAP_WITH_TRAFFIC });
+  const requests: (string | null)[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === "/api/v1/map") requests.push(url.searchParams.get("layer"));
+  });
+
+  await page.goto("/live?bbox=-1.6,53.775,-1.49,53.825");
+  await expect(page.getByRole("heading", { name: "Stops in view" })).toBeVisible();
+  const canvas = page.locator(".map-view__canvas");
+  const bounds = await canvas.boundingBox();
+  await page.evaluate(() => {
+    type Source = { setData(data: unknown): unknown };
+    const state = globalThis as typeof globalThis & {
+      __busstopsMap?: { getSource(id: string): Source };
+      mapLayerWrites?: Record<string, number>;
+    };
+    const writes = (state.mapLayerWrites = { stops: 0, vehicles: 0 });
+    for (const layer of ["stops", "vehicles"] as const) {
+      const source = state.__busstopsMap?.getSource(`busstops-${layer}`);
+      if (!source) throw new Error(`Missing map source for ${layer}`);
+      const setData = source.setData.bind(source);
+      source.setData = (data) => {
+        writes[layer]++;
+        return setData(data);
+      };
+    }
+  });
+  await page.waitForLoadState("networkidle");
+  requests.length = 0;
+
+  await page.clock.fastForward(26_000);
+  await expect
+    .poll(() => page.evaluate(() => (globalThis as { mapLayerWrites?: unknown }).mapLayerWrites))
+    .toEqual({ stops: 0, vehicles: 1 });
+  expect(requests).toEqual(["vehicles"]);
+  expect(await canvas.boundingBox()).toEqual(bounds);
+});

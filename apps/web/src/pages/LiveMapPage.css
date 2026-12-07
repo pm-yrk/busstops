@@ -1,3 +1,8 @@
+/* Results change the page height. Keep that from resizing the map and triggering another query. */
+html:has(.live-map) {
+  scrollbar-gutter: stable;
+}
+
 .live-map {
   display: grid;
   grid-template-columns: 320px 1fr;
@@ -55,6 +60,7 @@
 .live-map__body {
   padding: var(--space-md);
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 .live-map__section {
@@ -143,14 +149,8 @@
   }
 }
 
-/*
- * A notice above the canvas, not in place of it.
- *
- * When `/v1/map` is refused the page keeps its basemap and says what is missing beside it. Margin
- * below so the notice never sits flush against the map it is talking about.
- */
 .live-map__notice {
-  margin: 0 0 var(--space-sm);
+  margin: var(--space-sm) 0;
 }
 
 /*
