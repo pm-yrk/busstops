@@ -104,6 +104,36 @@ async function syntheticProjection(tilesAcross: number, rowsPerTile: number) {
   return { store: recording, fetched, rows, tiles };
 }
 
+it("can load map stops while another request's index read is still pending", async () => {
+  const { store, fetched } = await syntheticProjection(2, 20);
+  let release = () => {};
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let firstRead = true;
+  const reader = new NetworkReader({
+    ...store,
+    async get(key) {
+      if (firstRead) {
+        firstRead = false;
+        await blocked;
+      }
+      return store.get(key);
+    },
+  });
+  const earlier = reader.networkIndex();
+  try {
+    const map = await reader.mapStopsInBoundingBox(boxOf(2), 400);
+    expect(map?.stops).toHaveLength(80);
+    const completedReads = fetched.length;
+    expect((await reader.networkIndex())?.version).toBe(VERSION);
+    expect(fetched).toHaveLength(completedReads);
+  } finally {
+    release();
+    await earlier;
+  }
+});
+
 /** The ranking the selection replaces: every row in the box, haversined, sorted and cut. */
 function oracle(
   rows: readonly MapStopRow[],

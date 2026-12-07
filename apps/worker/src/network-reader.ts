@@ -988,7 +988,6 @@ export function withReservedStops(ranked: readonly SearchHit[], limit: number): 
 export class NetworkReader {
   private index: NetworkIndexRecord | null = null;
   private indexLoadedAt = 0;
-  private indexInFlight: Promise<NetworkIndexRecord | null> | null = null;
 
   private readonly shards = new Map<string, CachedShard>();
 
@@ -1096,25 +1095,17 @@ export class NetworkReader {
   /** The version pointer. Null when nothing has been published, so callers degrade visibly. */
   async networkIndex(now: number = Date.now()): Promise<NetworkIndexRecord | null> {
     if (this.index && now - this.indexLoadedAt < INDEX_TTL_MS) return this.index;
-    if (this.indexInFlight) return this.indexInFlight;
-
-    this.indexInFlight = (async () => {
-      const artifacts = new ArtifactStore(this.store);
-      const result = await artifacts.readCurrent<NetworkIndexRecord>(SHARDED.index);
-      const record = result.records[0] ?? null;
-      if (record) {
-        // A new version invalidates every cached shard at once: mixing versions is the one thing
-        // the pinning is there to prevent.
-        if (this.index && this.index.version !== record.version) this.shards.clear();
-        this.index = record;
-        this.indexLoadedAt = now;
-      }
-      return record;
-    })().finally(() => {
-      this.indexInFlight = null;
-    });
-
-    return this.indexInFlight;
+    // R2 reads belong to the request that starts them. A cancelled request can leave its
+    // promise unsettled, so only the completed index is shared between requests.
+    const artifacts = new ArtifactStore(this.store);
+    const result = await artifacts.readCurrent<NetworkIndexRecord>(SHARDED.index);
+    const record = result.records[0] ?? null;
+    if (record && now >= this.indexLoadedAt) {
+      if (this.index && this.index.version !== record.version) this.shards.clear();
+      this.index = record;
+      this.indexLoadedAt = now;
+    }
+    return record;
   }
 
   /** Reads one shard at the pinned version. Missing shards are empty, not an error. */
