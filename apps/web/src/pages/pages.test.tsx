@@ -741,14 +741,14 @@ describe("the live map's deep link", () => {
    * map actually opened.
    */
   function bboxFromFirstCall(): string {
-    const call = vi.mocked(apiClient.map).mock.calls[0];
+    const call = vi.mocked(apiClient.mapLayer).mock.calls[0];
     const bounds = call?.[0] as { west: number; south: number; east: number; north: number };
     return [bounds.west, bounds.south, bounds.east, bounds.north].join(",");
   }
 
   function renderLive(path: string) {
-    vi.spyOn(apiClient, "map").mockImplementation(
-      () => new Promise(() => {}) as ReturnType<typeof apiClient.map>,
+    vi.spyOn(apiClient, "mapLayer").mockImplementation(
+      () => new Promise(() => {}) as ReturnType<typeof apiClient.mapLayer>,
     );
     return renderAt(path, "/live", <LiveMapPage />);
   }
@@ -791,7 +791,7 @@ describe("the live map's deep link", () => {
 describe("the live map opening around the passenger", () => {
   function requestedBoxes(): Array<{ west: number; south: number; east: number; north: number }> {
     return vi
-      .mocked(apiClient.map)
+      .mocked(apiClient.mapLayer)
       .mock.calls.map(
         (call) => call[0] as { west: number; south: number; east: number; north: number },
       );
@@ -819,8 +819,8 @@ describe("the live map opening around the passenger", () => {
   }
 
   function renderLive(path: string, pattern = "/live") {
-    vi.spyOn(apiClient, "map").mockImplementation(
-      () => new Promise(() => {}) as ReturnType<typeof apiClient.map>,
+    vi.spyOn(apiClient, "mapLayer").mockImplementation(
+      () => new Promise(() => {}) as ReturnType<typeof apiClient.mapLayer>,
     );
     return renderAt(path, pattern, <LiveMapPage />);
   }
@@ -868,7 +868,10 @@ describe("the live map opening around the passenger", () => {
     renderLive("/live?bbox=-1.12,53.94,-1.03,53.99");
 
     expect(ask).not.toHaveBeenCalled();
-    expect(requestedBoxes().map(boxLabel)).toEqual(["-1.12,53.94,-1.03,53.99"]);
+    expect(requestedBoxes().map(boxLabel)).toEqual([
+      "-1.12,53.94,-1.03,53.99",
+      "-1.12,53.94,-1.03,53.99",
+    ]);
   });
 
   it("does not ask when the URL names a stop", () => {
@@ -894,7 +897,7 @@ describe("the live map opening around the passenger", () => {
     await waitFor(() => {
       expect(screen.getByText(/location permission is not available/i)).toBeTruthy();
     });
-    expect(requestedBoxes().map(boxLabel)).toEqual([FALLBACK]);
+    expect(requestedBoxes().map(boxLabel)).toEqual([FALLBACK, FALLBACK]);
     // The map and the way out of it both survive a refusal.
     expect(screen.getByRole("link", { name: /search instead/i })).toBeTruthy();
   });
@@ -907,7 +910,7 @@ describe("the live map opening around the passenger", () => {
       expect(screen.getByText(/could not work out where you are/i)).toBeTruthy();
     });
     expect(container.querySelector(".live-map__canvas")).not.toBeNull();
-    expect(requestedBoxes().map(boxLabel)).toEqual([FALLBACK]);
+    expect(requestedBoxes().map(boxLabel)).toEqual([FALLBACK, FALLBACK]);
   });
 
   it("says so, without a broken map, when the browser has no geolocation at all", async () => {
@@ -917,7 +920,7 @@ describe("the live map opening around the passenger", () => {
       expect(screen.getByText(/cannot share your location/i)).toBeTruthy();
     });
     expect(container.querySelector(".live-map__canvas")).not.toBeNull();
-    expect(requestedBoxes().map(boxLabel)).toEqual([FALLBACK]);
+    expect(requestedBoxes().map(boxLabel)).toEqual([FALLBACK, FALLBACK]);
   });
 
   /* Asking again after "no" is both rude and futile; browsers suppress the prompt anyway. */
@@ -979,7 +982,6 @@ describe("the live map opening around the passenger", () => {
 describe("the live map when the platform refuses the data", () => {
   it("keeps a basemap on the screen and says what is missing", async () => {
     vi.spyOn(apiClient, "mapLayer").mockRejectedValue(new TypeError("Failed to fetch"));
-    vi.spyOn(apiClient, "map").mockRejectedValue(new TypeError("Failed to fetch"));
 
     const { container } = renderAt("/live", "/live", <LiveMapPage />);
 
@@ -996,25 +998,21 @@ describe("the live map when the platform refuses the data", () => {
    * and fall roughly every other request, so asking again is the cheapest fix there is; asking for
    * less is the fallback when asking again does not work.
    */
-  it("splits the request before trying a smaller area", async () => {
-    const mapLayer = vi
-      .spyOn(apiClient, "mapLayer")
-      .mockRejectedValue(new TypeError("Failed to fetch"));
-    const map = vi.spyOn(apiClient, "map").mockRejectedValue(new TypeError("Failed to fetch"));
-
+  it("requests just the visible layers, then narrows each failed request", async () => {
+    const map = vi.spyOn(apiClient, "mapLayer").mockRejectedValue(new TypeError("Failed to fetch"));
     renderAt("/live?bbox=-1.12,53.94,-1.03,53.99", "/live", <LiveMapPage />);
-
-    await waitFor(() => expect(map).toHaveBeenCalledTimes(2), { timeout: 5000 });
-
-    const first = map.mock.calls[0]?.[0] as { west: number; east: number };
-    expect(mapLayer.mock.calls.map((call) => call[2])).toEqual(["stops", "vehicles"]);
-    const third = map.mock.calls[1]?.[0] as { west: number; east: number };
-    expect(third.east - third.west).toBeLessThan(first.east - first.west);
+    await waitFor(() => expect(map).toHaveBeenCalledTimes(4));
+    for (const layer of ["stops", "vehicles"]) {
+      const requests = map.mock.calls.filter((call) => call[2] === layer);
+      const first = requests[0]![0];
+      const retry = requests[1]![0];
+      expect(retry.east - retry.west).toBeLessThan(first.east - first.west);
+    }
   });
 
   it("stops asking when the Worker has given a considered answer", async () => {
     const map = vi
-      .spyOn(apiClient, "map")
+      .spyOn(apiClient, "mapLayer")
       .mockRejectedValue(new ApiError("Requested area is too large", 400, "bbox_too_large"));
 
     renderAt("/live", "/live", <LiveMapPage />);
@@ -1022,7 +1020,7 @@ describe("the live map when the platform refuses the data", () => {
     await waitFor(() => {
       expect(screen.getByText(/too large to load at once/i)).toBeTruthy();
     });
-    expect(map).toHaveBeenCalledTimes(1);
+    expect(map).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { MAP_QUERY_LIMITS, type MapResponse } from "@busstops/contracts";
+import { MAP_QUERY_LIMITS } from "@busstops/contracts";
 import { apiClient, ApiError } from "../lib/api.js";
 import { useFetch, useTicker } from "../lib/use-fetch.js";
 import {
@@ -19,7 +19,7 @@ import { useCurrentLocation, type CurrentLocation } from "../lib/use-current-loc
 import { delayLabel, distanceLabel, freshnessLabel } from "../lib/format.js";
 import { LoadingBus } from "../components/LoadingBus.js";
 import { MapView } from "../components/MapView.js";
-import { fetchMapWithFallback, type MapAttemptOutcome } from "../lib/map-fallback.js";
+import { fetchMapWithFallback } from "../lib/map-fallback.js";
 import { SelectedStopBoard } from "../components/SelectedStopBoard.js";
 import { SelectedVehicleBoard } from "../components/SelectedVehicleBoard.js";
 import { describeEmptyVehicles, emptyVehicleReason } from "../components/mapLayers.js";
@@ -181,82 +181,66 @@ export function LiveMapPage() {
     Math.max(MAP_QUERY_LIMITS.minZoom, Math.round(zoom)),
   );
 
-  /*
-   * The map asks up to three times, because one refusal is not an answer.
-   *
-   * `/v1/map` is the request that error 1102 lands on, and in a browser that arrives as a blocked
-   * fetch rather than a status — so the page used to show nothing at all: no basemap, no stops, no
-   * way to open a stop. See map-fallback.ts: ask again, then ask for a quarter of the view, and only
-   * then report a failure.
-   */
-  /*
-   * The ladder is for the first load, not for every refresh.
-   *
-   * A blank map is worth three attempts. A map that already has stops on it is not: the page polls
-   * every refresh interval, and retrying three times on each poll turns one failing viewport into a
-   * standing stream of requests against a Worker that is already over its limit — and makes the page
-   * never settle, which is its own bug. Once there is something on screen, one attempt is enough and
-   * the stops already drawn stay drawn.
-   */
-  const hasMapData = useRef(false);
-
-  const fetcher = useCallback(
-    async (signal: AbortSignal) => {
-      let attempt = 0;
-      let missing: "stops" | "buses" | null = null;
-      const result = await fetchMapWithFallback(
-        async (bounds, inner) => {
-          if (++attempt !== 2) return apiClient.map(bounds, safeZoom, inner);
-          const [stops, buses] = await Promise.allSettled([
-            apiClient.mapLayer(bounds, safeZoom, "stops", inner),
-            apiClient.mapLayer(bounds, safeZoom, "vehicles", inner),
-          ]);
-          if (stops.status === "rejected" && buses.status === "rejected") throw stops.reason;
-          missing =
-            stops.status === "rejected" ? "stops" : buses.status === "rejected" ? "buses" : null;
-          const stopResponse = stops.status === "fulfilled" ? stops.value : null;
-          const busResponse = buses.status === "fulfilled" ? buses.value : null;
-          const available = (busResponse ?? stopResponse)!;
-          return {
-            ...available,
-            data: {
-              ...available.data,
-              stops: stopResponse?.data.stops ?? [],
-              degraded: stopResponse?.data.degraded ?? false,
-              degradationReason: stopResponse?.data.degradationReason ?? null,
-              vehicles: busResponse?.data.vehicles ?? [],
-              truncated: {
-                ...available.data.truncated,
-                stops: stopResponse?.data.truncated.stops ?? false,
-              },
-            },
-          };
-        },
+  const viewportKey = [clamped.west, clamped.south, clamped.east, clamped.north, safeZoom].join(
+    ",",
+  );
+  const fetchLayer = useCallback(
+    async (layer: "stops" | "vehicles", signal: AbortSignal) => ({
+      ...(await fetchMapWithFallback(
+        (view, inner) => apiClient.mapLayer(view, safeZoom, layer, inner),
         clamped,
         signal,
-        { attempts: hasMapData.current ? 1 : 3 },
-      );
-      return { ...result, missing };
-    },
-    // The bounds object is recreated each render, so depend on its values, not its identity.
+        { attempts: 2, narrowOnRetry: true },
+      )),
+      viewportKey,
+    }),
+    // Only the bounds values and zoom matter, not the object allocated during render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [clamped.west, clamped.south, clamped.east, clamped.north, safeZoom],
+    [viewportKey],
   );
-
-  const {
-    data: outcome,
-    error,
-    loading,
-    reload,
-  } = useFetch<MapAttemptOutcome<MapResponse> & { missing: "stops" | "buses" | null }>(fetcher, {
-    refreshMs: REFRESH_INTERVAL_MS,
-  });
-  const response = outcome?.response ?? null;
-  // In an effect, not during render: the fetcher reads this on its next call, which is always after
-  // a commit, so there is nothing to gain from assigning it a moment earlier and a lint rule to break.
-  useEffect(() => {
-    hasMapData.current = response !== null && !outcome?.missing;
-  }, [response, outcome?.missing]);
+  const stopFetcher = useCallback(
+    (signal: AbortSignal) => fetchLayer("stops", signal),
+    [fetchLayer],
+  );
+  const busFetcher = useCallback(
+    (signal: AbortSignal) => fetchLayer("vehicles", signal),
+    [fetchLayer],
+  );
+  const stopLayer = useFetch(stopFetcher);
+  const busLayer = useFetch(busFetcher, { refreshMs: REFRESH_INTERVAL_MS });
+  const stopOutcome = stopLayer.data?.viewportKey === viewportKey ? stopLayer.data : null;
+  const busOutcome = busLayer.data?.viewportKey === viewportKey ? busLayer.data : null;
+  const stopResponse = stopOutcome?.response ?? null;
+  const busResponse = busOutcome?.response ?? null;
+  const response = useMemo(() => {
+    const available = busResponse ?? stopResponse;
+    if (!available) return null;
+    return {
+      ...available,
+      data: {
+        ...available.data,
+        stops: stopResponse?.data.stops ?? [],
+        vehicles: busResponse?.data.vehicles ?? [],
+        degraded: stopResponse?.data.degraded ?? false,
+        truncated: {
+          ...available.data.truncated,
+          stops: stopResponse?.data.truncated.stops ?? false,
+        },
+      },
+    };
+  }, [stopResponse, busResponse]);
+  const error = stopLayer.error ?? busLayer.error;
+  const loading = stopLayer.loading || busLayer.loading;
+  const missing =
+    stopLayer.error && !stopResponse
+      ? "Stops"
+      : busLayer.error && !busResponse
+        ? "Live buses"
+        : null;
+  const reload = () => {
+    if (!stopResponse || stopLayer.error) stopLayer.reload();
+    busLayer.reload();
+  };
 
   const now = useTicker();
 
@@ -488,7 +472,7 @@ export function LiveMapPage() {
          * depend on our API at all, and a person can still pan, zoom and read where they are while
          * we retry. So the map stays and this says what is missing.
          */}
-        {error && (
+        {error && !response && (
           <div className="live-map__notice state-block state-block--error" role="status">
             <p>
               {error instanceof ApiError && error.code === "bbox_too_large"
@@ -507,17 +491,17 @@ export function LiveMapPage() {
          * Said out loud, because a map that silently covers less than the screen is a map that
          * looks like a part of England with no buses in it.
          */}
-        {outcome?.missing && (
+        {missing && response && (
           <p className="live-map__notice small" role="status">
-            We could only load part of this view.{" "}
-            {outcome.missing === "stops" ? "Stops" : "Live buses"} will be retried on the next
-            update.
+            We could only load part of this view. {missing} are temporarily unavailable.{" "}
+            <button type="button" className="button button--secondary" onClick={reload}>
+              Try again
+            </button>
           </p>
         )}
-        {outcome?.narrowed && (
+        {(stopOutcome?.narrowed || busOutcome?.narrowed) && (
           <p className="live-map__notice small" role="status">
-            Only the middle of this view could be loaded, so stops near the edges are missing. Zoom
-            in, or try again, for the rest.
+            Some results cover only the middle of this view. Zoom in to load more detail.
           </p>
         )}
 
@@ -636,7 +620,7 @@ export function LiveMapPage() {
             */}
             {response && (
               <>
-                {layers.vehicles && (
+                {layers.vehicles && busResponse && (
                   <section aria-labelledby="vehicles-heading" className="live-map__section">
                     <PixelSectionHeading
                       mark="bus"
@@ -706,7 +690,7 @@ export function LiveMapPage() {
                   </section>
                 )}
 
-                {layers.stops && (
+                {layers.stops && stopResponse && (
                   <section aria-labelledby="stops-heading" className="live-map__section">
                     <PixelSectionHeading
                       mark="stop"
@@ -732,9 +716,6 @@ export function LiveMapPage() {
                                 <span className="muted small"> {stop.indicator}</span>
                               )}
                             </Link>
-                            {!stop.hasLiveCoverage && (
-                              <StateLozenge tone="warning">Timetable only</StateLozenge>
-                            )}
                           </li>
                         ))}
                       </ul>

@@ -74,6 +74,7 @@ export async function fetchMapWithFallback<T>(
      * requests against a Worker already over its limit — and keeps the page from ever settling.
      */
     attempts?: number;
+    narrowOnRetry?: boolean;
   } = {},
 ): Promise<MapAttemptOutcome<T>> {
   const delayMs = options.delayMs ?? 350;
@@ -82,7 +83,7 @@ export async function fetchMapWithFallback<T>(
 
   const plan: Array<{ bounds: Bounds; narrowed: boolean }> = [
     { bounds, narrowed: false },
-    { bounds, narrowed: false },
+    ...(options.narrowOnRetry ? [] : [{ bounds, narrowed: false }]),
     { bounds: narrowBounds(bounds), narrowed: true },
   ].slice(0, Math.max(1, options.attempts ?? 3));
 

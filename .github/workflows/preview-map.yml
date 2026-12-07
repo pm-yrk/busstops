@@ -53,7 +53,18 @@ jobs:
           const browser = await chromium.launch();
           try {
             const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
-            await page.goto('https://preview.busstops.pages.dev/live?bbox=-1.14,53.92,-1.03,53.99');
+            const stops = page.waitForResponse((response) => {
+              const url = new URL(response.url());
+              return url.pathname === '/v1/map' && url.searchParams.get('layer') === 'stops' && response.ok();
+            });
+            const buses = page.waitForResponse((response) => {
+              const url = new URL(response.url());
+              return url.pathname === '/v1/map' && url.searchParams.get('layer') === 'vehicles' && response.ok();
+            });
+            await Promise.all([
+              page.goto('https://preview.busstops.pages.dev/live?bbox=-1.13,53.926,-1.09,53.94'),
+              stops, buses,
+            ]);
             await page.waitForFunction(() => {
               const source = globalThis.__busstopsMap?.getSource('busstops-stops');
               return !!source && source.serialize().data?.features?.length > 0;

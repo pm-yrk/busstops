@@ -297,7 +297,7 @@ export class ApiClient {
          * anything was said. A map that gives up sooner retries sooner, and the next rung of the
          * ladder asks for less.
          */
-        timeoutMs: layer ? 6_000 : MAP_TIMEOUT_MS,
+        timeoutMs: layer ? 9_000 : MAP_TIMEOUT_MS,
       },
     );
   }
