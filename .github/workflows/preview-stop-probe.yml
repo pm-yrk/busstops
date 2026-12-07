@@ -25,7 +25,7 @@ jobs:
       - name: Inspect only the probe invocations
         run: |
           tail_file=$(mktemp)
-          timeout 30s npx --no-install wrangler tail --config apps/worker/wrangler.toml --env preview --format json > "$tail_file" 2>&1 &
+          timeout 100s npx --no-install wrangler tail --config apps/worker/wrangler.toml --env preview --format json > "$tail_file" 2>&1 &
           tail_pid=$!
           sleep 8
           base='https://busstops-api-preview.paulmurrin13.workers.dev/v1/map?layer=stops&zoom=15'
@@ -50,7 +50,7 @@ jobs:
           for raw in records:
               record = json.loads(raw)
               url = record.get("event", {}).get("request", {}).get("url", "")
-              if "stop_probe=" + os.environ["GITHUB_RUN_ID"] not in url:
+              if not any("stop_probe=" + probe in url for probe in (os.environ["GITHUB_RUN_ID"], "map-audit-uk")):
                   continue
               matched += 1
               error = json.dumps([record.get("logs"), record.get("exceptions")])
