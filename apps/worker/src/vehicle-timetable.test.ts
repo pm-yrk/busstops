@@ -39,4 +39,19 @@ it("reads the published binary timetable and uses the exact pattern, trip and or
   await expect(
     vehicleTimetable(bucket, "v1", { ...trip, ref: "missing-trip" }, pattern),
   ).resolves.toBeNull();
+  // Different IDs with different timings at the same origin and start are ambiguous.
+  await expect(
+    vehicleTimetable(bucket, "v1", { ...trip, ref: "missing-trip", originMatches: true }, pattern),
+  ).resolves.toBeNull();
+
+  const unique = encodePatternTripShard([
+    { p: pattern.id, j: "published-other-id", t: [start, start + 500] },
+  ]).bytes;
+  bucket.get.mockResolvedValue({
+    arrayBuffer: async () => Uint8Array.from(unique).buffer,
+    text: async () => "",
+  });
+  await expect(
+    vehicleTimetable(bucket, "v1", { ...trip, ref: "missing-trip", originMatches: true }, pattern),
+  ).resolves.toEqual([start, start + 500]);
 });

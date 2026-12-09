@@ -17,7 +17,7 @@ const MAX_SHARD_BYTES = 2 * 1024 * 1024;
 export async function vehicleTimetable(
   bucket: R2BucketLike,
   version: string,
-  trip: { ref: string; serviceDate: string; originAimedAt: string },
+  trip: { ref?: string; serviceDate: string; originAimedAt: string; originMatches?: boolean },
   pattern: { id: string; firstStop: Coordinate; length: number },
 ): Promise<readonly number[] | null> {
   const start = Date.parse(trip.originAimedAt) / 1000;
@@ -27,6 +27,13 @@ export async function vehicleTimetable(
     tileIdFor(pattern.firstStop, TRIP_TILE_DEGREES),
     tripWindowFor(start, trip.serviceDate),
   );
+  let originMatch: readonly number[] | null = null;
+  let ambiguous = false;
+  const remember = (times: readonly number[]) => {
+    if (originMatch && times.some((time, at) => time !== originMatch?.[at])) ambiguous = true;
+    else originMatch = times;
+  };
+
   const binary = await bucket.get(objectKeyForBytes(dataset, version), {
     range: { offset: 0, length: MAX_SHARD_BYTES + 1 },
   });
@@ -36,11 +43,14 @@ export async function vehicleTimetable(
     const shard = new PatternTripShard(bytes);
     for (let i = 0; i < shard.tripCount; i += 1) {
       if (shard.firstDeparture(i) !== start || shard.callsIn(i) !== pattern.length) continue;
-      if (shard.patternId(shard.patternOf(i)) !== pattern.id || shard.tripId(i) !== trip.ref)
-        continue;
-      return Array.from({ length: pattern.length }, (_, at) => shard.arrival(i, at));
+      if (shard.patternId(shard.patternOf(i)) !== pattern.id) continue;
+      const exact = trip.ref !== undefined && shard.tripId(i) === trip.ref;
+      if (!exact && !trip.originMatches) continue;
+      const times = Array.from({ length: pattern.length }, (_, at) => shard.arrival(i, at));
+      if (exact) return times;
+      remember(times);
     }
-    return null;
+    return ambiguous ? null : originMatch;
   }
 
   const key = objectKeyFor(dataset, version);
@@ -48,7 +58,7 @@ export async function vehicleTimetable(
   if (!body) return null;
 
   // The publisher emits p then j. Check the identity before parsing a trip.
-  const prefix = `{"p":${JSON.stringify(pattern.id)},"j":${JSON.stringify(trip.ref)},"t":`;
+  const prefix = `{"p":${JSON.stringify(pattern.id)},"j":`;
   let scanned = 0;
   let result: readonly number[] | null = null;
   await streamLines(
@@ -65,10 +75,13 @@ export async function vehicleTimetable(
         !times.every((seconds) => Number.isInteger(seconds) && Math.abs(seconds - start) < 86_400)
       )
         return;
-      result = times;
-      return "stop";
+      if (row.j === trip.ref) {
+        result = times;
+        return "stop";
+      }
+      if (trip.originMatches) remember(times);
     },
     { key },
   );
-  return result;
+  return result ?? (ambiguous || scanned > MAX_SCAN_CHARS ? null : originMatch);
 }

@@ -103,10 +103,16 @@ export class DisruptionReader {
 /** Notices that name any of these stops, or any of these route names. */
 export function noticesFor(
   notices: readonly DisruptionNotice[],
-  match: { atcoCodes?: readonly string[]; routeNames?: readonly string[] },
+  match: {
+    atcoCodes?: readonly string[];
+    routeNames?: readonly string[];
+    serviceRouteIds?: readonly string[];
+    publishedRoute?: { operatorRef: string; lineRef: string };
+  },
   limit = 20,
 ): DisruptionNotice[] {
   const stops = new Set(match.atcoCodes ?? []);
+  const serviceIds = new Set(match.serviceRouteIds ?? []);
   // Route names are compared case- and space-insensitively: publishers write "X1", "x1" and
   // "X 1" for the same service, and a passenger does not care which.
   const routes = new Set(
@@ -117,6 +123,13 @@ export function noticesFor(
   for (const notice of notices) {
     const hitsStop = notice.affectedStops.some((stop) => stops.has(stop.atcoCode));
     const hitsRoute = notice.affectedRoutes.some((route) => {
+      if (route.serviceRouteId && serviceIds.has(route.serviceRouteId)) return true;
+      if (
+        match.publishedRoute &&
+        route.operatorRef === match.publishedRoute.operatorRef &&
+        route.lineRef === match.publishedRoute.lineRef
+      )
+        return true;
       const name = route.publishedLineName ?? route.lineRef;
       return name !== undefined && routes.has(name.replace(/\s+/g, "").toUpperCase());
     });

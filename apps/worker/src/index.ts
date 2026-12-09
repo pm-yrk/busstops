@@ -2162,9 +2162,11 @@ router.get("/v1/vehicles/:ref", async (_request, { env, params, url }) => {
           .filter((stopId): stopId is string => stopId !== undefined)
       : [];
   const exactTrip =
-    observed.journeyRef && observed.serviceDate && observed.originAimedAt
+    (observed.journeyRef || observed.originAtcoCode) &&
+    observed.serviceDate &&
+    observed.originAimedAt
       ? {
-          ref: observed.journeyRef,
+          ...(observed.journeyRef ? { ref: observed.journeyRef } : {}),
           serviceDate: observed.serviceDate,
           originAimedAt: observed.originAimedAt,
         }
@@ -2184,11 +2186,20 @@ router.get("/v1/vehicles/:ref", async (_request, { env, params, url }) => {
       const networkIndex = await network.networkIndex();
       if (networkIndex) {
         timetable = await vehicleLedger.stage("vehicle-timetable", () =>
-          vehicleTimetable(env.ARTIFACTS!, networkIndex.version, exactTrip, {
-            id: pattern.id,
-            firstStop: origin.locationCoordinate,
-            length: pattern.stopSequence.length,
-          }),
+          vehicleTimetable(
+            env.ARTIFACTS!,
+            networkIndex.version,
+            {
+              ...exactTrip,
+              originMatches:
+                observed.originAtcoCode?.toUpperCase() === origin.atcoCode.toUpperCase(),
+            },
+            {
+              id: pattern.id,
+              firstStop: origin.locationCoordinate,
+              length: pattern.stopSequence.length,
+            },
+          ),
         );
       }
     } catch {
@@ -2303,9 +2314,17 @@ router.get("/v1/vehicles/:ref", async (_request, { env, params, url }) => {
           async () => (await disruptions?.snapshot())?.notices ?? [],
         )
       : /* Nothing identifies the service, so nothing can be matched to it without guessing. */ [];
-  const vehicleDisruptions = vehicleRouteName
-    ? noticesFor(vehicleNotices, { atcoCodes: [], routeNames: [vehicleRouteName] }, 5)
-    : [];
+  const vehicleDisruptions = noticesFor(
+    vehicleNotices,
+    {
+      atcoCodes: nextStops.filter((stop) => !stop.passed).map((stop) => stop.atcoCode),
+      ...(service ? { serviceRouteIds: [service.id] } : {}),
+      ...(observed.operatorRef && observed.lineRef
+        ? { publishedRoute: { operatorRef: observed.operatorRef, lineRef: observed.lineRef } }
+        : {}),
+    },
+    5,
+  );
 
   endVehicleResidency();
 

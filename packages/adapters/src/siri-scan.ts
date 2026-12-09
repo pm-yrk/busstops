@@ -69,6 +69,7 @@ export interface LiveVehicle {
   blockRef?: string;
   serviceDate?: string;
   originAimedAt?: string;
+  originAtcoCode?: string;
   calls?: LiveVehicleCall[];
 }
 
@@ -371,6 +372,7 @@ export function scanSiriVehicles(xml: string, options: LiveScanOptions): LiveSca
     const originAimedAt = selectedRef
       ? callTime(tagValue(xml, bodyFrom, bodyTo, "OriginAimedDepartureTime"))
       : null;
+    const originAtcoCode = selectedRef ? tagValue(xml, bodyFrom, bodyTo, "OriginRef") : undefined;
     const calls = selectedRef ? vehicleCalls(xml, bodyFrom, bodyTo) : [];
 
     vehicles.push({
@@ -389,6 +391,7 @@ export function scanSiriVehicles(xml: string, options: LiveScanOptions): LiveSca
       ...(blockRef === undefined ? {} : { blockRef }),
       ...(serviceDate && /^\d{4}-\d{2}-\d{2}$/.test(serviceDate) ? { serviceDate } : {}),
       ...(originAimedAt ? { originAimedAt } : {}),
+      ...(originAtcoCode ? { originAtcoCode } : {}),
       ...(calls.length ? { calls } : {}),
     });
 
