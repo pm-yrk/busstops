@@ -15,10 +15,9 @@ import {
 } from "../components/primitives.js";
 import { apiClient } from "../lib/api.js";
 import { useFetch, useTicker } from "../lib/use-fetch.js";
-import { delayLabel } from "../lib/format.js";
+import { delayLabel, formatLondonTime } from "../lib/format.js";
 import { haversineMetresBrowser } from "../lib/geo.js";
 import { savedPlatform, suggestPlatform, walkingUrlFor } from "../lib/navigation-handoff.js";
-import type { MapResponse, StopDeparturesResponse } from "@busstops/contracts";
 import "./VehiclePage.css";
 import { PixelSectionHeading } from "../components/pixel/PixelSectionHeading.js";
 import { ART } from "../components/pixel/sprites/generated.js";
@@ -38,6 +37,16 @@ const NEXT_STOPS_VISIBLE = 4;
 
 export function VehiclePage() {
   const { vehicleRef = "" } = useParams();
+  const [searchParams] = useSearchParams();
+  return (
+    <VehicleDetails
+      key={`${vehicleRef}:${searchParams.get("bbox") ?? ""}`}
+      vehicleRef={vehicleRef}
+    />
+  );
+}
+
+function VehicleDetails({ vehicleRef }: { vehicleRef: string }) {
   const [searchParams] = useSearchParams();
   const [showAllStops, setShowAllStops] = useState(false);
   const [showStoppedPanel, setShowStoppedPanel] = useState(false);
@@ -143,7 +152,17 @@ export function VehiclePage() {
 
     void (async () => {
       try {
-        const map = (await apiClient.map(bbox, 15, controller.signal)) as MapResponse;
+        const [busLayer, stopLayer] = await Promise.allSettled([
+          apiClient.mapLayer(bbox, 15, "vehicles", controller.signal),
+          apiClient.mapLayer(bbox, 15, "stops", controller.signal),
+        ]);
+        if (controller.signal.aborted) return;
+        if (busLayer.status === "rejected" && stopLayer.status === "rejected") {
+          setStored({ key: contextKey, context: null });
+          return;
+        }
+        const nearbyBuses = busLayer.status === "fulfilled" ? busLayer.value.data.vehicles : [];
+        const nearbyStops = stopLayer.status === "fulfilled" ? stopLayer.value.data.stops : [];
 
         /*
          * Other buses near this one, which is the fact that separates a jam from a breakdown.
@@ -152,16 +171,19 @@ export function VehiclePage() {
          * than one vehicle. Anything further is a different street and tells you nothing.
          */
         const here = vehicleState.position;
-        const peers = map.data.vehicles.filter(
+        const peers = nearbyBuses.filter(
           (other) =>
             other.vehicleRef !== vehicleState.vehicleRef &&
             haversineMetresBrowser(here, other.coordinate) <= 800,
         );
-        const moving = peers.filter((other) => other.motionState === "moving").length;
+        const observedPeers = peers.filter(
+          (other) => other.motionState !== "unknown" && other.freshnessSeconds <= 180,
+        );
+        const moving = observedPeers.some((other) => other.motionState === "moving");
 
         // The nearest stop that is not the one this bus is heading to.
         const upcoming = new Set(nextStops.filter((stop) => !stop.passed).map((s) => s.atcoCode));
-        const nearest = map.data.stops
+        const nearest = nearbyStops
           .filter((stop) => !upcoming.has(stop.atcoCode))
           .map((stop) => ({ stop, metres: haversineMetresBrowser(here, stop.coordinate) }))
           .sort((a, b) => a.metres - b.metres)[0];
@@ -174,11 +196,8 @@ export function VehiclePage() {
         }> = [];
         const heading = nextStops.find((stop) => !stop.passed);
         if (heading) {
-          const board = (await apiClient.stop(
-            heading.atcoCode,
-            controller.signal,
-          )) as StopDeparturesResponse;
-          nextServices = board.data.departures
+          const board = await apiClient.stop(heading.atcoCode, controller.signal).catch(() => null);
+          nextServices = (board?.data.departures ?? [])
             .filter((departure) => departure.expectedTime !== null)
             .slice(0, 4)
             .map((departure) => ({
@@ -190,10 +209,10 @@ export function VehiclePage() {
         }
 
         const gathered: StoppedContext = {
-          peers: peers.length,
+          peers: observedPeers.length,
           // Null when there is nothing nearby to compare against: zero buses is not evidence that
           // nothing is moving, and the panel reasons differently about the two.
-          peersMoving: peers.length === 0 ? null : moving > 0,
+          peersMoving: observedPeers.length === 0 ? null : moving,
           alternative: nearest
             ? {
                 id: nearest.stop.atcoCode,
@@ -206,7 +225,7 @@ export function VehiclePage() {
             : null,
           nextServices,
         };
-        setStored({ key: contextKey, context: gathered });
+        if (!controller.signal.aborted) setStored({ key: contextKey, context: gathered });
       } catch {
         /*
          * The panel is help, not a promise, so a failed lookup does not put an error over a page
@@ -256,7 +275,7 @@ export function VehiclePage() {
     return <LoadingBus label="Loading bus" timedOut={timedOut} />;
   }
 
-  if (error || !response) {
+  if (!response) {
     return (
       <ErrorState
         title="We could not find this bus"
@@ -270,13 +289,16 @@ export function VehiclePage() {
   }
 
   const { vehicle, routePublicName, routeId, destinationName, scheduledShape } = response.data;
-  const visibleStops = showAllStops ? nextStops : upcomingStops.slice(0, NEXT_STOPS_VISIBLE);
-  const nextStopId = upcomingStops[0]?.stopId ?? null;
+  const visibleStops = showAllStops ? upcomingStops : upcomingStops.slice(0, NEXT_STOPS_VISIBLE);
+  const passedStops = nextStops.filter((stop) => stop.passed);
   const stopsState = response?.data.nextStopsState ?? "unmatched";
 
   return (
     <article className="page vehicle-page">
       <ServiceBanner meta={response.meta} />
+      {error && (
+        <p role="status">Showing the last bus details. The latest update was unavailable.</p>
+      )}
 
       <header className="vehicle-page__header">
         {/*
@@ -374,26 +396,33 @@ export function VehiclePage() {
         {visibleStops.length > 0 ? (
           <>
             <ol className="vehicle-page__stops">
-              {visibleStops.map((stop) => (
-                <li
-                  key={stop.stopId}
-                  className={
-                    stop.passed ? "is-passed" : stop.stopId === nextStopId ? "is-next" : ""
-                  }
-                >
-                  {stop.stopId === nextStopId && (
-                    <span className="vehicle-page__next-flag micro">Next stop</span>
-                  )}
+              {visibleStops.map((stop, index) => (
+                <li key={`${stop.stopId}-${index}`} className={index === 0 ? "is-next" : ""}>
+                  {index === 0 && <span className="vehicle-page__next-flag micro">Next stop</span>}
                   <Link to={`/stops/${encodeURIComponent(stop.atcoCode)}`}>{stop.name}</Link>
-                  <span className="muted small">
-                    {stop.expectedTimeLow && stop.expectedTimeHigh
-                      ? `between ${new Date(stop.expectedTimeLow).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })} and ${new Date(stop.expectedTimeHigh).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`
-                      : "no predicted time"}
-                  </span>
+                  {stop.expectedTimeLow && stop.expectedTimeHigh ? (
+                    <span className="muted small">
+                      {stop.expectedTimeLow === stop.expectedTimeHigh
+                        ? `Expected ${formatLondonTime(new Date(stop.expectedTimeLow))}`
+                        : `Expected ${formatLondonTime(new Date(stop.expectedTimeLow))}–${formatLondonTime(new Date(stop.expectedTimeHigh))}`}
+                    </span>
+                  ) : stop.scheduledTime ? (
+                    <span className="muted small">
+                      Scheduled{" "}
+                      <time dateTime={stop.scheduledTime}>
+                        {formatLondonTime(new Date(stop.scheduledTime))}
+                      </time>
+                    </span>
+                  ) : null}
                 </li>
               ))}
             </ol>
-            {nextStops.length > visibleStops.length || showAllStops ? (
+            {upcomingStops.some((stop) => !stop.expectedTimeLow && !stop.scheduledTime) && (
+              <p className="muted small">
+                Times are shown when we have a matching timetable or a live prediction for this bus.
+              </p>
+            )}
+            {upcomingStops.length > NEXT_STOPS_VISIBLE ? (
               <button
                 type="button"
                 className="vehicle-page__toggle"
@@ -402,12 +431,7 @@ export function VehiclePage() {
               >
                 {showAllStops
                   ? "Show the next stops only"
-                  : /*
-                     * The count is of what is ahead, because that is what the list is of. Saying
-                     * "all 40 stops on this route" when a third of them are behind the bus
-                     * describes the array rather than the journey.
-                     */
-                    `Show all ${upcomingStops.length} remaining stops`}
+                  : `Show ${upcomingStops.length} upcoming stops`}
               </button>
             ) : null}
           </>
@@ -439,6 +463,19 @@ export function VehiclePage() {
           />
         )}
       </section>
+
+      {passedStops.length > 0 && (
+        <details className="vehicle-page__section">
+          <summary>Recently passed stops</summary>
+          <ul>
+            {passedStops.map((stop, index) => (
+              <li key={`${stop.stopId}-${index}`}>
+                <Link to={`/stops/${encodeURIComponent(stop.atcoCode)}`}>{stop.name}</Link>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
 
       <section aria-labelledby="vehicle-path-heading" className="vehicle-page__section">
         <PixelSectionHeading mark="route" id="vehicle-path-heading">

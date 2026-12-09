@@ -50,7 +50,11 @@ export function RoutesPage() {
     <>
       <DataModeBanner provenance={routes.provenance} />
       <IllustrativeBanner metrics={routes.rows.flatMap((row) => row.metrics)} />
-      <ScopeFilters windowMinutes={windowMinutes} onWindowChange={setWindowMinutes} />
+      <ScopeFilters
+        provenance={routes.provenance}
+        windowMinutes={windowMinutes}
+        onWindowChange={setWindowMinutes}
+      />
 
       {routes.comparabilityWarning ? (
         <p className="pro-note">{routes.comparabilityWarning}</p>

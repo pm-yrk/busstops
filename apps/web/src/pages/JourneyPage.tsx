@@ -44,6 +44,21 @@ function endpointFromParams(params: URLSearchParams, prefix: "from" | "to"): End
 }
 
 export function JourneyPage() {
+  return import.meta.env.VITE_JOURNEY_PLANNER_ENABLED === "false" ? (
+    <article className="page journey-page">
+      <PixelVista title="Journey planning is paused" vista="journey" />
+      <p>You can still find stops, check scheduled departures and follow buses on the map.</p>
+      <p>
+        <Link to="/search">Search for a stop or place</Link> ·{" "}
+        <Link to="/live">Open the live map</Link>
+      </p>
+    </article>
+  ) : (
+    <JourneyPlanner />
+  );
+}
+
+function JourneyPlanner() {
   const [searchParams] = useSearchParams();
   const [origin, setOrigin] = useState<Endpoint>(() => endpointFromParams(searchParams, "from"));
   const [destination, setDestination] = useState<Endpoint>(() =>

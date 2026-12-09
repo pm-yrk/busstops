@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { Link } from "react-router-dom";
-import type { VehicleDetailResponse } from "@busstops/contracts";
+import type { MapVehicleSummary, VehicleDetailResponse } from "@busstops/contracts";
 import { useTicker } from "../lib/use-fetch.js";
 import { LoadingBus } from "./LoadingBus.js";
 import { delayLabel, formatLondonTime, freshnessLabel } from "../lib/format.js";
@@ -34,6 +34,8 @@ export interface SelectedVehicleBoardProps {
   /** The viewport the bus was seen in; the links out of here carry it. */
   bounds: Bounds;
   onClose: () => void;
+  summary?: MapVehicleSummary | null;
+  onRetry?: () => void;
   /** The one selected-vehicle response, fetched by the page and shared with the map. */
   detail: VehicleDetailResponse | null;
   loading: boolean;
@@ -54,6 +56,8 @@ export interface SelectedVehicleBoardProps {
 export function SelectedVehicleBoard({
   bounds,
   onClose,
+  summary,
+  onRetry,
   detail,
   loading,
   error,
@@ -72,7 +76,9 @@ export function SelectedVehicleBoard({
   }, [onClose]);
 
   const data = response?.data ?? null;
-  const vehicle = data?.vehicle ?? null;
+  const vehicle = data?.vehicle ?? summary ?? null;
+  const routeName = data?.routePublicName ?? summary?.routePublicName;
+  const destination = data?.destinationName ?? summary?.destinationName;
   const upcoming = (data?.nextStops ?? []).filter((stop) => !stop.passed);
 
   return (
@@ -86,16 +92,12 @@ export function SelectedVehicleBoard({
         ×
       </button>
 
-      {error !== null && <p className="selected-vehicle__error">{error}</p>}
-
-      {error === null && loading && <LoadingBus label="Loading this bus" compact />}
-
-      {data && vehicle && (
+      {vehicle && (
         <>
           <header className="selected-vehicle__header">
-            <span className="route-badge route-badge--inline">{data.routePublicName ?? "Bus"}</span>
+            <span className="route-badge route-badge--inline">{routeName ?? "Bus"}</span>
             <h2 className="selected-vehicle__destination">
-              {data.destinationName ?? "Destination not published"}
+              {destination ?? "Destination not published"}
             </h2>
           </header>
 
@@ -120,20 +122,57 @@ export function SelectedVehicleBoard({
             </div>
           </dl>
 
+          <p className="selected-vehicle__links">
+            <Link to={vehicleHref(vehicle.vehicleRef, { bounds })}>Everything about this bus</Link>
+            {data?.routeId && (
+              <>
+                {" · "}
+                <Link to={`/routes/${encodeURIComponent(data.routeId)}`}>
+                  The {routeName ?? "route"} route
+                </Link>
+              </>
+            )}
+          </p>
+        </>
+      )}
+
+      {error !== null && (
+        <p className="selected-vehicle__error">
+          {error}{" "}
+          {onRetry && (
+            <button type="button" className="button-quiet" onClick={onRetry}>
+              Retry bus details
+            </button>
+          )}
+        </p>
+      )}
+      {error === null && loading && <LoadingBus label="Loading this bus" compact />}
+
+      {data && vehicle && (
+        <>
           {upcoming.length > 0 ? (
             <ol className="selected-vehicle__stops">
               {upcoming.slice(0, NEXT_STOPS_VISIBLE).map((stop, index) => (
                 <li key={stop.stopId} className={index === 0 ? "is-next" : undefined}>
                   {index === 0 && <span className="selected-vehicle__next micro">Next stop</span>}
                   <Link to={`/stops/${stop.atcoCode}`}>{stop.name}</Link>
-                  {stop.expectedTimeLow && (
+                  {stop.expectedTimeLow && stop.expectedTimeHigh ? (
                     <span className="muted small">
                       {" "}
-                      <time dateTime={stop.expectedTimeLow}>
-                        {formatLondonTime(new Date(stop.expectedTimeLow))}
+                      Expected {formatLondonTime(new Date(stop.expectedTimeLow))}
+                      {stop.expectedTimeHigh !== stop.expectedTimeLow
+                        ? `–${formatLondonTime(new Date(stop.expectedTimeHigh))}`
+                        : ""}
+                    </span>
+                  ) : stop.scheduledTime ? (
+                    <span className="muted small">
+                      {" "}
+                      Scheduled{" "}
+                      <time dateTime={stop.scheduledTime}>
+                        {formatLondonTime(new Date(stop.scheduledTime))}
                       </time>
                     </span>
-                  )}
+                  ) : null}
                 </li>
               ))}
             </ol>
@@ -221,23 +260,6 @@ export function SelectedVehicleBoard({
               Show whole route
             </button>
           )}
-
-          <p className="selected-vehicle__links">
-            <Link to={vehicleHref(vehicle.vehicleRef, { bounds })}>Everything about this bus</Link>
-            {/*
-              By identity, never by the number on the front. `routeId` is null when the viewport
-              could not say which operator's service this is, and then there is no link — a link
-              to somebody else's 36 is worse than no link.
-            */}
-            {data.routeId && (
-              <>
-                {" · "}
-                <Link to={`/routes/${encodeURIComponent(data.routeId)}`}>
-                  The {data.routePublicName ?? "route"} route
-                </Link>
-              </>
-            )}
-          </p>
 
           <p className="selected-vehicle__caveat micro muted">
             Vehicle references rotate daily, so a link to this bus will stop working. Position read{" "}

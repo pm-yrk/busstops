@@ -55,7 +55,11 @@ export function AnalyticsPage() {
       <IllustrativeBanner
         metrics={analytics.sections.flatMap((section) => section.metrics ?? [])}
       />
-      <ScopeFilters windowMinutes={windowMinutes} onWindowChange={setWindowMinutes} />
+      <ScopeFilters
+        provenance={analytics.provenance}
+        windowMinutes={windowMinutes}
+        onWindowChange={setWindowMinutes}
+      />
 
       {analytics.sections.length > 0 ? (
         analytics.sections.map((section) => <Section key={section.key} section={section} />)

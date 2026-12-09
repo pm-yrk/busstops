@@ -63,6 +63,33 @@ describe("the scan against the normaliser it replaces", () => {
     }
   });
 
+  it("reads explicit stop times only for the selected vehicle", () => {
+    const xml = fixture.replace(
+      "</MonitoredVehicleJourney>",
+      `
+      <OnwardCalls><OnwardCall><StopPointRef>450032529</StopPointRef>
+      <AimedArrivalTime>2026-09-02T09:08:00+01:00</AimedArrivalTime>
+      <ExpectedArrivalTime>2026-09-02T09:10:00+01:00</ExpectedArrivalTime>
+      </OnwardCall></OnwardCalls></MonitoredVehicleJourney>`,
+    );
+    const options = { vehicleSalt: SALT, nowMs: AT.getTime(), maxAgeSeconds: 600 };
+    const plain = scanSiriVehicles(xml, options);
+    expect(plain.vehicles[0]?.calls).toBeUndefined();
+    const selected = scanSiriVehicles(xml, {
+      ...options,
+      detail: true,
+      vehicleRef: plain.vehicles[0]!.vehicleRef,
+    });
+    expect(selected.vehicles).toHaveLength(1);
+    expect(selected.vehicles[0]?.calls).toEqual([
+      {
+        atcoCode: "450032529",
+        scheduledAt: "2026-09-02T08:08:00.000Z",
+        expectedAt: "2026-09-02T08:10:00.000Z",
+      },
+    ]);
+  });
+
   it("agrees on the response timestamp", () => {
     expect(scanned().responseTimestamp).toBe("2026-09-02T09:00:05+01:00");
   });

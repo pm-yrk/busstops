@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { VehicleDetailResponse } from "@busstops/contracts";
 import { apiClient, ApiError } from "./api.js";
 import type { Bounds } from "./geo.js";
@@ -26,6 +26,7 @@ export interface SelectedVehicle {
   detail: VehicleDetailResponse | null;
   loading: boolean;
   error: string | null;
+  reload: () => void;
 }
 
 interface Stored {
@@ -36,6 +37,8 @@ interface Stored {
 
 export function useSelectedVehicle(vehicleRef: string | null, bounds: Bounds): SelectedVehicle {
   const [stored, setStored] = useState<Stored | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const reload = useCallback(() => setAttempt((value) => value + 1), []);
 
   /*
    * The viewport, without making it a dependency by identity.
@@ -92,9 +95,9 @@ export function useSelectedVehicle(vehicleRef: string | null, bounds: Bounds): S
        */
       setStored(null);
     };
-  }, [vehicleRef]);
+  }, [vehicleRef, attempt]);
 
-  if (vehicleRef === null) return { detail: null, loading: false, error: null };
+  if (vehicleRef === null) return { detail: null, loading: false, error: null, reload };
 
   /*
    * Only an answer about the bus currently selected counts. Anything else — a leftover from the
@@ -106,5 +109,6 @@ export function useSelectedVehicle(vehicleRef: string | null, bounds: Bounds): S
     detail: settled?.detail ?? null,
     loading: settled === null,
     error: settled?.error ?? null,
+    reload,
   };
 }

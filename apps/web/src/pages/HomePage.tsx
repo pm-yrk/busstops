@@ -78,15 +78,24 @@ export function HomePage() {
           <article className="surface home__card">
             <h3>Where the bus actually is</h3>
             <p className="muted">
-              See the vehicle on the map with the age of its last position, its delay against the
-              timetable, and its next stops. When we are unsure, we say so instead of guessing.
+              See where the bus was last reported. Open it to see its next stops and times when the
+              published data lets us match the trip.
             </p>
           </article>
           <article className="surface home__card">
             <h3>Which stop to use</h3>
             <p className="muted">
-              The nearest stop is not always the fastest. The journey planner compares candidates
-              and explains why the recommended one wins, with a range rather than false precision.
+              {import.meta.env.VITE_JOURNEY_PLANNER_ENABLED === "false" ? (
+                <>
+                  Search for a place to see nearby stops and scheduled departures. Journey planning
+                  is paused.
+                </>
+              ) : (
+                <>
+                  The journey planner compares boarding stops and shows a range for when you are
+                  likely to arrive.
+                </>
+              )}
             </p>
           </article>
           <article className="surface home__card">

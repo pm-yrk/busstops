@@ -60,6 +60,7 @@ export function LiveOperationsPage() {
 
       <div className="pro-filters">
         <ScopeFilters
+          provenance={operations.provenance}
           windowMinutes={windowMinutes}
           onWindowChange={setWindowMinutes}
           operators={operations.availableFilters.operators}

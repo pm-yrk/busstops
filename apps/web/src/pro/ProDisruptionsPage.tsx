@@ -92,7 +92,11 @@ export function ProDisruptionsPage() {
       <DataModeBanner provenance={operations.provenance} />
 
       <div className="pro-filters">
-        <ScopeFilters windowMinutes={windowMinutes} onWindowChange={setWindowMinutes} />
+        <ScopeFilters
+          provenance={operations.provenance}
+          windowMinutes={windowMinutes}
+          onWindowChange={setWindowMinutes}
+        />
         <label>
           <span>Sort by</span>
           <select value={sortKey} onChange={(event) => setSortKey(event.target.value as SortKey)}>

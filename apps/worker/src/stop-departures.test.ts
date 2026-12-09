@@ -344,6 +344,18 @@ describe("the board's order comes from the epoch, not from its own text", () => 
     expect([...times].sort((a, b) => a - b)).toEqual(times);
   });
 
+  it("collapses identical calls in different feed records and keeps other patterns", () => {
+    const call = row(5, "Early");
+    const rows = departuresFromRows({
+      stop,
+      now,
+      retrievedAt: provenance.retrievedAt,
+      rows: [call, { ...call, j: "copy-in-another-feed" }, { ...call, p: "other-pattern" }],
+    });
+    expect(rows).toHaveLength(2);
+    expect(new Set(rows.map((entry) => entry.id)).size).toBe(2);
+  });
+
   it("gives a scheduled and an expected time that are the same instant", () => {
     const rows = departuresFromRows({
       stop,

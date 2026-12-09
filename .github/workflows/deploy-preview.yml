@@ -302,7 +302,10 @@ jobs:
           # Without this the map deliberately renders nothing rather than falling back to some
           # other tile server, so a preview with no style configured has no map at all.
           VITE_MAP_STYLE_URL: ${{ env.MAP_STYLE_URL }}
-        run: npm run build --workspace @busstops/web
+        run: |
+          VITE_JOURNEY_PLANNER_ENABLED=$(node scripts/preview-journey-planner-flag.mjs)
+          export VITE_JOURNEY_PLANNER_ENABLED
+          npm run build --workspace @busstops/web
 
       - name: Generate the Content-Security-Policy for that origin
         run: |

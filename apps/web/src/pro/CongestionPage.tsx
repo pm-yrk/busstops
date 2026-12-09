@@ -60,7 +60,11 @@ export function CongestionPage() {
   return (
     <>
       <DataModeBanner provenance={congestion.provenance} />
-      <ScopeFilters windowMinutes={windowMinutes} onWindowChange={setWindowMinutes} />
+      <ScopeFilters
+        provenance={congestion.provenance}
+        windowMinutes={windowMinutes}
+        onWindowChange={setWindowMinutes}
+      />
 
       <div className="pro-layout__nav" role="tablist" aria-label="Congestion ranking">
         <button

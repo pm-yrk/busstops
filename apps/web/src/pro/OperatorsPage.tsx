@@ -60,7 +60,11 @@ export function OperatorsPage() {
       <IllustrativeBanner
         metrics={operators.scorecards.flatMap((card) => [...card.raw, ...card.contextAdjusted])}
       />
-      <ScopeFilters windowMinutes={windowMinutes} onWindowChange={setWindowMinutes} />
+      <ScopeFilters
+        provenance={operators.provenance}
+        windowMinutes={windowMinutes}
+        onWindowChange={setWindowMinutes}
+      />
 
       {operators.comparabilityWarning ? (
         <p className="pro-note">{operators.comparabilityWarning}</p>

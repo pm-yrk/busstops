@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { MAP_QUERY_LIMITS } from "@busstops/contracts";
+import { MAP_QUERY_LIMITS, type MapVehicleSummary } from "@busstops/contracts";
 import { apiClient, ApiError } from "../lib/api.js";
 import { useFetch, useTicker } from "../lib/use-fetch.js";
 import {
   boundsAroundMe,
+  boundsAroundVehicle,
   boundsFromParam,
   boundsOfPath,
   clampBoundsToMaxArea,
@@ -16,7 +17,7 @@ import { useSelectedVehicle } from "../lib/use-selected-vehicle.js";
 import { traceSegments } from "../lib/vehicle-trail.js";
 import { useSessionTrail } from "../lib/use-session-trail.js";
 import { useCurrentLocation, type CurrentLocation } from "../lib/use-current-location.js";
-import { delayLabel, distanceLabel, freshnessLabel } from "../lib/format.js";
+import { delayLabel, distanceLabel } from "../lib/format.js";
 import { LoadingBus } from "../components/LoadingBus.js";
 import { MapView } from "../components/MapView.js";
 import { fetchMapWithFallback } from "../lib/map-fallback.js";
@@ -116,7 +117,8 @@ export function LiveMapPage() {
    * Two panels open at once would cover the map between them, and they answer different questions
    * — "when is my bus" and "where is that bus going" — so choosing one closes the other.
    */
-  const [selectedVehicle, setSelectedVehicle] = useState<string | null>(null);
+  const [selectedBus, setSelectedVehicle] = useState<MapVehicleSummary | null>(null);
+  const selectedVehicle = selectedBus?.vehicleRef ?? null;
   const [zoom, setZoom] = useState(15);
   const [layers, setLayers] = useState<Record<LayerKey, boolean>>({ stops: true, vehicles: true });
 
@@ -277,10 +279,11 @@ export function LiveMapPage() {
    * The card used to fetch this itself, which was right while it was the only consumer. The map
    * now needs the same answer — the shape, the progress along it, the trail, the upcoming stops —
    * and two components asking the same endpoint for the same bus would be two requests per tap on
-   * the path that reads a live feed. `clamped` rather than `bounds`: the raw viewport can exceed
-   * what the API accepts, and a lookup in a box the API rejects is a bus that cannot be opened.
+   * the path that reads a live feed. Look around the selected bus so it can move beyond the
+   * edge of the original map view while the details are loading.
    */
-  const selected = useSelectedVehicle(selectedVehicle, clamped);
+  const selectedBounds = selectedBus ? boundsAroundVehicle(selectedBus.coordinate) : clamped;
+  const selected = useSelectedVehicle(selectedVehicle, selectedBounds);
 
   /** A camera fit the passenger asked for, applied once. Never on selection. */
   const [fit, setFit] = useState<{ bounds: Bounds; nonce: number } | null>(null);
@@ -379,10 +382,9 @@ export function LiveMapPage() {
     };
   }, [overlay]);
 
-  const observedAgeSeconds = useMemo(() => {
-    if (!response?.meta.observedAt) return null;
-    return Math.max(0, (now.getTime() - new Date(response.meta.observedAt).getTime()) / 1000);
-  }, [response, now]);
+  const busRefreshAge = busResponse
+    ? Math.max(0, (now.getTime() - Date.parse(busResponse.meta.generatedAt)) / 1000)
+    : null;
 
   return (
     <div className="live-map">
@@ -461,7 +463,11 @@ export function LiveMapPage() {
 
         {response && (
           <p className="live-map__freshness small">
-            <DataAge seconds={observedAgeSeconds} />
+            {busRefreshAge === null ? (
+              "Live positions unavailable"
+            ) : (
+              <DataAge seconds={busRefreshAge} prefix="Bus feed checked" />
+            )}
           </p>
         )}
       </div>
@@ -489,8 +495,10 @@ export function LiveMapPage() {
                   setSelectedStop(code);
                 }}
                 onSelectVehicle={(ref) => {
+                  const bus = vehicles.find((candidate) => candidate.vehicleRef === ref);
+                  if (!bus) return;
                   setSelectedStop(null);
-                  setSelectedVehicle(ref);
+                  setSelectedVehicle(bus);
                 }}
                 onBoundsChange={(next, nextZoom) => {
                   setBounds(next);
@@ -554,12 +562,9 @@ export function LiveMapPage() {
               {selectedVehicle && (
                 <SelectedVehicleBoard
                   key={selectedVehicle}
-                  /*
-                   * The clamped box, which is the one the vehicle was actually returned in. The
-                   * raw viewport can be larger than the API accepts, and a lookup in a box the
-                   * API rejects is a bus that cannot be opened.
-                   */
-                  bounds={clamped}
+                  bounds={selectedBounds}
+                  summary={selectedBus}
+                  onRetry={selected.reload}
                   onClose={() => setSelectedVehicle(null)}
                   detail={selected.detail}
                   loading={selected.loading}
@@ -661,11 +666,10 @@ export function LiveMapPage() {
                             The list is the map's equal, so a bus in it opens the same way a bus on
                             the map does. It is a link rather than a button so it can be opened in
                             a new tab and read by anything that lists a page's links — and it
-                            carries the viewport, because the live feeds are area-scoped.
+                            carries an area around the bus, because the live feeds are area-scoped.
                           */}
                               <Link
                                 to={vehicleHref(vehicle.vehicleRef, {
-                                  bounds: clamped,
                                   coordinate: vehicle.coordinate,
                                 })}
                                 className="live-map__item-title"
@@ -682,7 +686,10 @@ export function LiveMapPage() {
                               </span>
                             </span>
                             <span className="muted small live-map__item-age">
-                              {freshnessLabel(vehicle.freshnessSeconds)}
+                              <DataAge
+                                seconds={vehicle.freshnessSeconds + (busRefreshAge ?? 0)}
+                                prefix="Last seen"
+                              />
                             </span>
                           </li>
                         ))}

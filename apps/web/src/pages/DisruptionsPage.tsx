@@ -46,6 +46,7 @@ export function DisruptionsPage() {
   });
 
   const [ranking, setRanking] = useState<RankingKey>("burden");
+  const [filter, setFilter] = useState("");
 
   if (loading && !response) return <LoadingBus label="Loading disruptions" timedOut={timedOut} />;
 
@@ -61,6 +62,19 @@ export function DisruptionsPage() {
 
   const items = ranking === "burden" ? response.data.byDelayBurden : response.data.byAbnormality;
 
+  const query = filter.trim().toLowerCase();
+  const official = query
+    ? response.data.official.filter((notice) =>
+        [
+          ...notice.affectedAreas,
+          notice.summary,
+          notice.description ?? "",
+          ...notice.affectedRoutes.map((route) => route.publishedLineName ?? route.lineRef),
+          ...notice.affectedStops.map((stop) => stop.name ?? stop.atcoCode),
+        ].some((name) => name?.toLowerCase().includes(query) === true),
+      )
+    : response.data.official;
+
   return (
     <article className="page disruptions-page">
       {/* Supporting street, at the edges only: the notices themselves must not be competed with. */}
@@ -73,8 +87,13 @@ export function DisruptionsPage() {
         vista="roadworks"
       />
 
+      <label>
+        Filter official notices by place or route
+        <input type="search" value={filter} onChange={(event) => setFilter(event.target.value)} />
+      </label>
       <OfficialNotices
-        notices={response.data.official}
+        notices={official}
+        filtered={query !== ""}
         sourcesQueried={response.data.sourcesQueried}
         collectedAt={response.data.officialCollectedAt}
       />

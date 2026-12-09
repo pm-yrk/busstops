@@ -12,6 +12,7 @@ import { DisruptionReader, noticesFor } from "./disruption-reader.js";
 import { stopAccessibility } from "./stop-accessibility.js";
 import { WeatherReader } from "./weather-reader.js";
 import { DepartureReader } from "./departure-reader.js";
+import { vehicleTimetable } from "./vehicle-timetable.js";
 import {
   boundingBoxAreaSquareDegrees,
   corridorBoundingBox,
@@ -1996,9 +1997,17 @@ router.get("/v1/vehicles/:ref", async (_request, { env, params, url }) => {
     bboxResult.bbox,
     LIVE_LOOKUP_BUDGET_MS,
     true,
+    params.ref ?? "",
   );
   const observed = live.vehicles.find((candidate) => candidate.vehicleRef === (params.ref ?? ""));
 
+  if (!observed && live.failedSources.length > 0) {
+    return errorResponse(
+      "upstream_unavailable",
+      "The live position feed is temporarily unavailable.",
+      503,
+    );
+  }
   if (!observed) {
     return errorResponse(
       "not_found",
@@ -2152,10 +2161,40 @@ router.get("/v1/vehicles/:ref", async (_request, { env, params, url }) => {
           .map((index) => pattern.stopSequence[index])
           .filter((stopId): stopId is string => stopId !== undefined)
       : [];
+  const exactTrip =
+    observed.journeyRef && observed.serviceDate && observed.originAimedAt
+      ? {
+          ref: observed.journeyRef,
+          serviceDate: observed.serviceDate,
+          originAimedAt: observed.originAimedAt,
+        }
+      : null;
+  const originStopId = exactTrip && window ? pattern?.stopSequence[0] : undefined;
+  const stopIdsToResolve = originStopId
+    ? [...new Set([...nextStopIds, originStopId])]
+    : nextStopIds;
   const nextStopsById =
-    nextStopIds.length > 0 && network
-      ? await vehicleLedger.stage("stops", () => network!.stopsByKeys(nextStopIds))
+    stopIdsToResolve.length > 0 && network
+      ? await vehicleLedger.stage("stops", () => network!.stopsByKeys(stopIdsToResolve))
       : new Map<string, Awaited<ReturnType<NetworkReader["stopByKey"]>>>();
+  const origin = originStopId ? nextStopsById.get(originStopId) : null;
+  let timetable: readonly number[] | null = null;
+  if (exactTrip && origin && pattern && env.ARTIFACTS && network && vehicleLedger.withinBudget) {
+    try {
+      const networkIndex = await network.networkIndex();
+      if (networkIndex) {
+        timetable = await vehicleLedger.stage("vehicle-timetable", () =>
+          vehicleTimetable(env.ARTIFACTS!, networkIndex.version, exactTrip, {
+            id: pattern.id,
+            firstStop: origin.locationCoordinate,
+            length: pattern.stopSequence.length,
+          }),
+        );
+      }
+    } catch {
+      // An optional timetable read must leave the live position and route available.
+    }
+  }
 
   const nextStops =
     window && pattern
@@ -2164,19 +2203,33 @@ router.get("/v1/vehicles/:ref", async (_request, { env, params, url }) => {
             const stopId = pattern.stopSequence[index];
             const stop = stopId === undefined ? undefined : nextStopsById.get(stopId);
             if (stopId === undefined || !stop) return null;
+            const passed = window.nextStopIndex === null || index < window.nextStopIndex;
+            const calls =
+              !passed &&
+              pattern.stopSequence.indexOf(stopId) === pattern.stopSequence.lastIndexOf(stopId)
+                ? (observed.calls?.filter((call) => call.atcoCode === stop.atcoCode) ?? [])
+                : [];
+            const call = calls.length === 1 ? calls[0] : undefined;
+            const seconds = timetable?.[index];
+            const expected =
+              call?.expectedAt && Date.parse(call.expectedAt) >= now.getTime()
+                ? call.expectedAt
+                : null;
             return {
               stopId,
               name: stop.name,
               atcoCode: stop.atcoCode,
-              scheduledTime: null,
-              expectedTimeLow: null,
-              expectedTimeHigh: null,
+              scheduledTime:
+                call?.scheduledAt ??
+                (seconds === undefined ? null : new Date(seconds * 1000).toISOString()),
+              expectedTimeLow: expected,
+              expectedTimeHigh: expected,
               /*
                * Behind the bus, by the projection rather than by position in the array. At the end
                * of a route every returned stop is behind it, which is what `nextStopIndex: null`
                * means.
                */
-              passed: window.nextStopIndex === null ? true : index < window.nextStopIndex,
+              passed,
             };
           })
           .filter((entry): entry is NonNullable<typeof entry> => entry !== null)

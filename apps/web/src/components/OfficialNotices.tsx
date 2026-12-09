@@ -40,7 +40,16 @@ function whenLabel(notice: DisruptionNotice, now: Date): string {
   return parts.join(", ");
 }
 
-export function OfficialNoticeCard({ notice, now }: { notice: DisruptionNotice; now: Date }) {
+export function OfficialNoticeCard({
+  notice,
+  now,
+  level = "h3",
+}: {
+  notice: DisruptionNotice;
+  now: Date;
+  level?: "h3" | "h4";
+}) {
+  const Heading = level;
   return (
     <li className={`notice notice--${notice.severity}`}>
       <div className="notice__head">
@@ -62,7 +71,7 @@ export function OfficialNoticeCard({ notice, now }: { notice: DisruptionNotice; 
           {SEVERITY_LABEL[notice.severity]}
         </span>
         {notice.lifecycle === "planned" ? <span className="notice__planned">Planned</span> : null}
-        <h3 className="notice__summary">{notice.summary}</h3>
+        <Heading className="notice__summary">{notice.summary}</Heading>
       </div>
 
       {notice.description ? <p className="notice__description">{notice.description}</p> : null}
@@ -165,6 +174,7 @@ export interface OfficialNoticesProps {
   }>;
   collectedAt: string | null;
   now?: Date;
+  filtered?: boolean;
   /** Heading level context: the page owns the h2, a stop card owns an h3. */
   headingId?: string;
 }
@@ -187,17 +197,32 @@ export function OfficialNotices({
   sourcesQueried,
   collectedAt,
   now = new Date(),
+  filtered = false,
   headingId = "official-now",
 }: OfficialNoticesProps) {
   const queriedAt = collectedAt ? new Date(collectedAt) : null;
   const asked = sourcesQueried.filter((source) => source.outcome !== "not_configured");
   const failed = asked.filter((source) => source.outcome === "failed");
 
+  const cutoff = now.getTime();
+  const current = notices.filter(
+    (notice) =>
+      notice.lifecycle !== "closed" && (!notice.endsAt || Date.parse(notice.endsAt) >= cutoff),
+  );
+  const active: DisruptionNotice[] = [];
+  const upcoming: DisruptionNotice[] = [];
+  for (const notice of current) {
+    const future = notice.startsAt
+      ? Date.parse(notice.startsAt) > cutoff
+      : notice.lifecycle === "planned";
+    (future ? upcoming : active).push(notice);
+  }
+
   return (
     <section className="official-notices" aria-labelledby={headingId}>
       <header className="official-notices__header">
         <PixelSectionHeading mark="warning" id={headingId}>
-          Official now
+          Official notices
         </PixelSectionHeading>
         <p className="muted small">
           Published by operators and transport authorities. Bus Stops repeats these; it does not
@@ -205,26 +230,42 @@ export function OfficialNotices({
         </p>
       </header>
 
-      {notices.length > 0 ? (
+      <h3>Active now</h3>
+      {active.length > 0 ? (
         <ul className="official-notices__list">
-          {notices.map((notice) => (
-            <OfficialNoticeCard key={notice.id} notice={notice} now={now} />
+          {active.map((notice) => (
+            <OfficialNoticeCard key={notice.id} notice={notice} now={now} level="h4" />
           ))}
         </ul>
       ) : (
         <p className="official-notices__empty">
-          {asked.length === 0
-            ? "No disruption source has been queried yet on this deployment."
-            : failed.length === asked.length
-              ? "No disruption source could be reached, so we cannot say whether anything is being reported."
-              : `No current official disruption notices were returned at ${
-                  queriedAt
-                    ? queriedAt.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
-                    : "the last check"
-                }.`}
+          {filtered
+            ? "No active notices match this filter."
+            : asked.length === 0
+              ? "No disruption source has been queried yet on this deployment."
+              : failed.length === asked.length
+                ? "No disruption source could be reached, so we cannot say whether anything is being reported."
+                : `No current official disruption notices were returned at ${
+                    queriedAt
+                      ? queriedAt.toLocaleTimeString("en-GB", {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })
+                      : "the last check"
+                  }.`}
         </p>
       )}
 
+      {upcoming.length > 0 && (
+        <>
+          <h3>Upcoming</h3>
+          <ul className="official-notices__list">
+            {upcoming.map((notice) => (
+              <OfficialNoticeCard key={notice.id} notice={notice} now={now} level="h4" />
+            ))}
+          </ul>
+        </>
+      )}
       <details className="official-notices__sources">
         <summary>Which sources were asked</summary>
         <ul>

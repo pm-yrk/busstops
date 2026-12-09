@@ -31,39 +31,13 @@ function resultHref(result: SearchResult): string {
       return `/routes/${encodeURIComponent(result.id)}`;
     case "operator":
       return `/operators/${encodeURIComponent(result.id)}`;
-    case "postcode": {
-      /*
-       * A postcode is a position, so what it opens is the map around it.
-       *
-       * Not the journey planner, which is where a place goes: somebody who types their postcode is
-       * asking "what can I catch near me", and the answer is the stops within a few streets. The
-       * box is about six hundred metres across, which at this latitude is roughly this much
-       * longitude and this much latitude, and is wide enough to hold the stops either side of a
-       * road without burying them in a city's worth of others.
-       */
-      if (!result.coordinate) return `/search?q=${encodeURIComponent(result.title)}`;
+    default: {
+      if (!result.coordinate) return "/live";
       const { lat, lon } = result.coordinate;
       const bbox = [lon - 0.0045, lat - 0.0027, lon + 0.0045, lat + 0.0027]
         .map((value) => value.toFixed(5))
         .join(",");
       return `/live?bbox=${encodeURIComponent(bbox)}`;
-    }
-    default: {
-      /*
-       * A place is somewhere to go, not a departure board.
-       *
-       * York Minster has no ATCO code and no next bus; what a passenger wants from it is a
-       * journey to it, with the planner choosing the boarding and alighting stops. So a place
-       * result opens the planner with the destination already filled in — which is also why the
-       * gazetteer exists rather than a hard-coded special case for York Minster.
-       */
-      if (!result.coordinate) return `/live?q=${encodeURIComponent(result.title)}`;
-      const query = new URLSearchParams({
-        toLat: String(result.coordinate.lat),
-        toLon: String(result.coordinate.lon),
-        toLabel: result.title,
-      });
-      return `/journey?${query.toString()}`;
     }
   }
 }

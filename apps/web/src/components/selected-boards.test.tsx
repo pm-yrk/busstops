@@ -142,6 +142,38 @@ describe("the board a selected bus opens", () => {
     expect(vehicle, "the card must not fetch; the page does").not.toHaveBeenCalled();
   });
 
+  it("keeps the map summary and full bus link after the detail request fails", () => {
+    render(
+      <MemoryRouter>
+        <SelectedVehicleBoard
+          bounds={{ west: -1.6, south: 53.775, east: -1.49, north: 53.825 }}
+          summary={{
+            vehicleRef: "selected",
+            coordinate: STOP_COORDINATE,
+            routePublicName: "X84",
+            routeId: null,
+            routePatternId: null,
+            destinationName: "Holt Park",
+            bearingDegrees: null,
+            delaySeconds: null,
+            motionState: "unknown",
+            freshnessSeconds: 15,
+          }}
+          onClose={() => {}}
+          detail={null}
+          loading={false}
+          error="Details unavailable"
+          onRetry={() => {}}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("heading", { name: "Holt Park" })).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: /everything about this bus/i }).getAttribute("href"),
+    ).toMatch(/^\/vehicles\/selected\?bbox=/);
+    expect(screen.getByRole("button", { name: /retry bus details/i })).toBeTruthy();
+  });
+
   it("shows the error it is handed, and keeps the map usable", () => {
     render(
       <MemoryRouter>

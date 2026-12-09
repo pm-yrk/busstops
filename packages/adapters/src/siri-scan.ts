@@ -44,6 +44,12 @@ import { deterministicUuid, vehicleRefHasher } from "./identity.js";
  * read and `<SomeOtherLatitude>` does not.
  */
 
+export interface LiveVehicleCall {
+  atcoCode: string;
+  scheduledAt: string | null;
+  expectedAt: string | null;
+}
+
 /** What a passenger map and a selected-bus panel actually read from a live feed. */
 export interface LiveVehicle {
   /** Salted, rotating, opaque. Never the operator's own code. */
@@ -61,6 +67,9 @@ export interface LiveVehicle {
   operatorRef?: string;
   journeyRef?: string;
   blockRef?: string;
+  serviceDate?: string;
+  originAimedAt?: string;
+  calls?: LiveVehicleCall[];
 }
 
 export interface LiveScanOptions {
@@ -92,6 +101,7 @@ export interface LiveScanOptions {
    * document than a city viewport.
    */
   detail?: boolean;
+  vehicleRef?: string;
 }
 
 export interface LiveScanResult {
@@ -188,6 +198,29 @@ function tagValue(xml: string, from: number, to: number, localName: string): str
   return value.length === 0 ? undefined : decodeEntities(value);
 }
 
+function callTime(value: string | undefined): string | null {
+  if (!value || !/(?:Z|[+-]\d{2}:\d{2})$/i.test(value)) return null;
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : null;
+}
+
+function vehicleCalls(xml: string, from: number, to: number): LiveVehicleCall[] {
+  const calls: LiveVehicleCall[] = [];
+  const activity = xml.slice(from, to);
+  const tags = /<(?:[\w.-]+:)?(MonitoredCall|OnwardCall)\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?\1\s*>/g;
+  for (const match of activity.matchAll(tags)) {
+    const body = match[2]!;
+    const value = (name: string) => tagValue(body, 0, body.length, name);
+    const atcoCode = value("StopPointRef");
+    if (!atcoCode) continue;
+    const scheduledAt = callTime(value("AimedArrivalTime") ?? value("AimedDepartureTime"));
+    const expectedAt = callTime(value("ExpectedArrivalTime") ?? value("ExpectedDepartureTime"));
+    if (scheduledAt || expectedAt) calls.push({ atcoCode, scheduledAt, expectedAt });
+    if (calls.length >= 60) break;
+  }
+  return calls;
+}
+
 const ACTIVITY = "VehicleActivity";
 const ACTIVITY_CLOSE = "</VehicleActivity";
 
@@ -265,6 +298,12 @@ export function scanSiriVehicles(xml: string, options: LiveScanOptions): LiveSca
       continue;
     }
 
+    const selectedRef = options.vehicleRef === undefined ? undefined : hashRef(sourceRef);
+    if (options.vehicleRef !== undefined && selectedRef !== options.vehicleRef) {
+      if (close === -1) break;
+      continue;
+    }
+
     const locationAt = tagOpen(xml, bodyFrom, bodyTo, "VehicleLocation");
     const lat =
       locationAt === -1 ? Number.NaN : Number(tagValue(xml, locationAt, bodyTo, "Latitude"));
@@ -327,8 +366,15 @@ export function scanSiriVehicles(xml: string, options: LiveScanOptions): LiveSca
     const operatorRef = detail ? tagValue(xml, bodyFrom, bodyTo, "OperatorRef") : undefined;
     const blockRef = detail ? tagValue(xml, bodyFrom, bodyTo, "BlockRef") : undefined;
 
+    const serviceDate =
+      selectedRef && framedAt !== -1 ? tagValue(xml, framedAt, bodyTo, "DataFrameRef") : undefined;
+    const originAimedAt = selectedRef
+      ? callTime(tagValue(xml, bodyFrom, bodyTo, "OriginAimedDepartureTime"))
+      : null;
+    const calls = selectedRef ? vehicleCalls(xml, bodyFrom, bodyTo) : [];
+
     vehicles.push({
-      vehicleRef: hashRef(sourceRef),
+      vehicleRef: selectedRef ?? hashRef(sourceRef),
       lat,
       lon,
       ...(bearing === undefined ? {} : { bearingDegrees: bearing }),
@@ -341,6 +387,9 @@ export function scanSiriVehicles(xml: string, options: LiveScanOptions): LiveSca
       ...(originName === undefined ? {} : { originName }),
       ...(operatorRef === undefined ? {} : { operatorRef }),
       ...(blockRef === undefined ? {} : { blockRef }),
+      ...(serviceDate && /^\d{4}-\d{2}-\d{2}$/.test(serviceDate) ? { serviceDate } : {}),
+      ...(originAimedAt ? { originAimedAt } : {}),
+      ...(calls.length ? { calls } : {}),
     });
 
     if (close === -1) break;

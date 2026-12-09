@@ -37,6 +37,10 @@ const LOADING_TIMEOUT_MS = 8_000;
 
 export function RoutePage() {
   const { routeId = "" } = useParams();
+  return <RouteDetails key={routeId} routeId={routeId} />;
+}
+
+function RouteDetails({ routeId }: { routeId: string }) {
   const fetcher = useCallback((signal: AbortSignal) => apiClient.route(routeId, signal), [routeId]);
 
   const {
@@ -94,7 +98,7 @@ export function RoutePage() {
     return <LoadingBus label="Loading route" timedOut={timedOut} />;
   }
 
-  if (error || !response) {
+  if (!response) {
     return (
       <ErrorState
         title="We could not load this route"
@@ -125,6 +129,10 @@ export function RoutePage() {
     Math.max(0, variants.length - 1),
   );
   const variant = variants[selectedVariant];
+  const liveUnavailable =
+    response.meta.diagnostics?.liveLookupSkipped === true ||
+    response.meta.degradation === "scheduled_only" ||
+    response.meta.sources.some((source) => source.status !== "healthy");
 
   /*
    * Where the route goes, for the heading, when the timetable did not say.
@@ -150,6 +158,9 @@ export function RoutePage() {
       {/* Restrained edge decoration: a wall either side of the column, on wide windows only. */}
       <PixelMargins feature="ivy" />
       <ServiceBanner meta={response.meta} />
+      {error && (
+        <p role="status">Showing the last loaded route. The latest update was unavailable.</p>
+      )}
 
       {/*
         The badge stands beside the title rather than inside the masthead's text, because it is
@@ -349,14 +360,26 @@ export function RoutePage() {
               </li>
             ))}
           </ul>
+        ) : liveUnavailable ? (
+          <EmptyState
+            title="Live buses are unavailable on this route page"
+            description="Live vehicle data is not available here. The timetable below is unaffected."
+            action={
+              <Link
+                to={
+                  variant?.stops[0]
+                    ? `/live/stops/${encodeURIComponent(variant.stops[0].atcoCode)}`
+                    : "/live"
+                }
+              >
+                Open the live map
+              </Link>
+            }
+          />
         ) : (
           <EmptyState
             title="No buses currently observed"
-            description={
-              response.meta.degradation === "scheduled_only"
-                ? "Live vehicle data is not available right now, so we cannot say which buses are running. The timetable below is unaffected."
-                : "No buses on this route are reporting a position at the moment. That may mean none are running, or that this operator does not publish positions."
-            }
+            description="There are no reported vehicle positions for this route at the moment."
           />
         )}
       </section>

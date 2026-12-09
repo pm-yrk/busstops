@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
 import type { ProMetric, ProProvenance } from "@busstops/contracts";
+import { useTicker } from "../lib/use-fetch.js";
 import { StateLozenge } from "../components/primitives.js";
 import { PixelClock, PixelWarning } from "../components/pixel/PixelArt.js";
 import { SECTION_MARKS, type SectionMark } from "../components/pixel/PixelSectionHeading.js";
@@ -84,7 +85,7 @@ export function DataModeBanner({
     return (
       <div className="pro-mode pro-mode--stale" role="status" data-testid="pro-data-mode">
         <PixelClock size={18} className="pro-mode__mark" />
-        <strong>Real observations, {spokenAge(ageSeconds)} old</strong>
+        <strong>Historical demo · Real observations, {spokenAge(ageSeconds)} old</strong>
         <p>
           These figures come from observed vehicle data rather than a demonstration snapshot, but
           the newest settled measurement behind them ended {spokenAge(ageSeconds)} ago. Read them as
@@ -437,16 +438,31 @@ export function CoverageWarning({ message }: { message: string | null }) {
 export function ScopeFilters({
   windowMinutes,
   onWindowChange,
+  provenance,
   operators,
   operatorId,
   onOperatorChange,
 }: {
   windowMinutes: number;
   onWindowChange: (minutes: number) => void;
+  provenance?: ProProvenance;
   operators?: ReadonlyArray<{ id: string; name: string }>;
   operatorId?: string | null;
   onOperatorChange?: (id: string | null) => void;
 }) {
+  const now = useTicker(60_000);
+  const measuredAt = provenance?.measuredAt ?? provenance?.snapshotDate;
+  const historical =
+    measuredAt &&
+    (provenance?.dataMode === "demo_snapshot" ||
+      now.getTime() - Date.parse(measuredAt) > STALE_MEASUREMENT_SECONDS * 1000);
+  const endDate = historical ? new Date(measuredAt) : null;
+  const rangeDate = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/London",
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+
   return (
     <div className="pro-filters">
       <label>
@@ -455,12 +471,20 @@ export function ScopeFilters({
           value={windowMinutes}
           onChange={(event) => onWindowChange(Number(event.target.value))}
         >
-          <option value={60}>Last hour</option>
-          <option value={180}>Last 3 hours</option>
-          <option value={720}>Last 12 hours</option>
-          <option value={1440}>Last 24 hours</option>
+          <option value={60}>{historical ? "1 hour" : "Last hour"}</option>
+          <option value={180}>{historical ? "3 hours" : "Last 3 hours"}</option>
+          <option value={720}>{historical ? "12 hours" : "Last 12 hours"}</option>
+          <option value={1440}>{historical ? "24 hours" : "Last 24 hours"}</option>
         </select>
       </label>
+
+      {endDate && Number.isFinite(endDate.getTime()) && (
+        <p className="muted small">
+          {provenance?.measuredAt
+            ? `Latest settled measurement: ${rangeDate.format(endDate)} UK time. Each metric shows its measurement window.`
+            : `Demo snapshot date: ${provenance?.snapshotDate ?? "unavailable"}.`}
+        </p>
+      )}
 
       {operators && onOperatorChange ? (
         <label>

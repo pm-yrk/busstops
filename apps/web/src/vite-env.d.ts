@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {
+  readonly VITE_JOURNEY_PLANNER_ENABLED?: string;
   /**
    * Absolute origin of the Bus Stops edge API, baked in at build time.
    *

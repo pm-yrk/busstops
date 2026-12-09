@@ -1634,16 +1634,35 @@ describe("GET /v1/vehicles/:ref", () => {
     expect(response.status).toBe(400);
   });
 
-  it("explains that references rotate when a bus cannot be found", async () => {
-    const store = await publishedStore();
+  it("explains that references rotate when the feed answers without the bus", async () => {
+    const env = makeEnv(await publishedStore());
+    initialiseWorker(env, undefined, (async () => new Response("<Siri/>")) as typeof fetch);
     const response = await worker.fetch(
       get("/v1/vehicles/unknown-ref?bbox=-1.6,53.75,-1.5,53.85"),
-      makeEnv(store),
+      env,
       ctx,
     );
     expect(response.status).toBe(404);
     const body = (await response.json()) as { error: { message: string } };
     expect(body.error.message).toMatch(/rotate/i);
+  });
+
+  it("distinguishes an unavailable feed from a bus that is no longer in view", async () => {
+    const env = makeEnv(await publishedStore());
+    initialiseWorker(
+      env,
+      undefined,
+      (async () => new Response("Unavailable", { status: 503 })) as typeof fetch,
+    );
+    const response = await worker.fetch(
+      get("/v1/vehicles/unknown-ref?bbox=-1.6,53.75,-1.5,53.85"),
+      env,
+      ctx,
+    );
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toMatchObject({
+      error: { code: "upstream_unavailable" },
+    });
   });
 
   /*

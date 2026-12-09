@@ -4,10 +4,10 @@ on:
   push:
     branches: [claude/bus-stops-platform-build-f7qztb]
     paths:
-      - apps/web/src/components/MapView.tsx
-      - apps/web/src/pages/LiveMapPage.tsx
+      - apps/web/**
       - tests/e2e/map-paints.spec.ts
       - .github/workflows/preview-map.yml
+      - scripts/preview-journey-planner-flag.mjs
 
 permissions:
   contents: read
@@ -38,6 +38,8 @@ jobs:
           VITE_API_URL: ${{ env.API_ORIGIN }}
           VITE_MAP_STYLE_URL: ${{ env.MAP_ORIGIN }}/styles/liberty
         run: |
+          VITE_JOURNEY_PLANNER_ENABLED=$(node scripts/preview-journey-planner-flag.mjs)
+          export VITE_JOURNEY_PLANNER_ENABLED
           npm run build --workspace @busstops/web
           node scripts/generate-headers.mjs apps/web/dist "$API_ORIGIN" "$MAP_ORIGIN"
       - name: Publish the frontend

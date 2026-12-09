@@ -277,9 +277,15 @@ export function departuresFromRows(input: {
 
   /* The row and the epoch it leaves at, so the sort needs no parse. */
   const board: Array<{ row: DeparturePrediction; departure: number }> = [];
+  const seenCalls = new Set<string>();
   for (const row of rows) {
     const departure = row.t * 1000;
     if (departure < from || departure > until) continue;
+    // Duplicate feed records can have different trip IDs. At one stop, identical
+    // calls on the same pattern are a single timetable option on the passenger board.
+    const call = JSON.stringify([row.p, row.t, row.r, row.d]);
+    if (seenCalls.has(call)) continue;
+    seenCalls.add(call);
 
     /*
      * A timing point is a time the operator committed to; an interpolated stop is a straight-line
@@ -306,7 +312,7 @@ export function departuresFromRows(input: {
          * between requests and a client can follow it across a refresh. Namespaced as a journey
          * because that is what it identifies a call of.
          */
-        id: deterministicUuid("journey", `departure:${row.j}:${stop.atcoCode}:${row.t}`),
+        id: deterministicUuid("journey", `departure:${row.j}:${row.p}:${stop.atcoCode}:${row.t}`),
         provenance,
         ingestedAt: retrievedAt,
         qualityFlags: timingPoint ? [] : ["interpolated"],

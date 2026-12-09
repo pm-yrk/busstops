@@ -13,7 +13,10 @@ export interface R2BucketLike {
    * is how every serving read came to buffer a whole object into one string. Optional on the type
    * so a test double may omit it, and the readers check before using it.
    */
-  get(key: string): Promise<{
+  get(
+    key: string,
+    options?: { range: { offset: number; length: number } },
+  ): Promise<{
     text(): Promise<string>;
     body?: ReadableStream<Uint8Array> | null;
     /* For the artifacts that are not text: the binary trip shards a journey plan reads. */

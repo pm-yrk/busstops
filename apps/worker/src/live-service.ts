@@ -349,6 +349,7 @@ export class LiveService {
      * worth of strings so that one could be described. See `LiveScanOptions.detail`.
      */
     detail = false,
+    selectedRef?: string,
   ): Promise<VehicleFetchResult> {
     const now = this.deps.now();
     const vehicles: LiveVehicle[] = [];
@@ -385,7 +386,7 @@ export class LiveService {
          */
         const bounded = timeoutMs !== MAP_QUERY_LIMITS.timeoutMs;
 
-        const held = this.normalized.get(cacheKey);
+        const held = detail ? undefined : this.normalized.get(cacheKey);
         const reused = held !== undefined && now.getTime() - held.at < NORMALIZED_FEED_TTL_MS;
 
         let normalized: NormalizedFeed;
@@ -427,9 +428,12 @@ export class LiveService {
              */
             mark("siri:fetch:begin", { bounded, cached: false, timeoutMs });
             const fetchStartedAt = Date.now();
-            const xml = await client.coalesce(cacheKey, () =>
-              client.fetchText(url, { timeoutMs, ...(bounded ? { maxAttempts: 1 } : {}) }),
-            );
+            const fetchXml = () =>
+              client.fetchText(url, {
+                timeoutMs,
+                ...(bounded ? { maxAttempts: 1 } : {}),
+              });
+            const xml = await (detail ? fetchXml() : client.coalesce(cacheKey, fetchXml));
             /*
              * A stamp of its own between the socket and the parser.
              *
@@ -448,6 +452,7 @@ export class LiveService {
               vehicleSalt: this.vehicleSalt(),
               nowMs: now.getTime(),
               detail,
+              ...(selectedRef === undefined ? {} : { vehicleRef: selectedRef, within: bbox }),
             });
             mark("siri:parse:done", {
               chars: xml.length,
@@ -460,8 +465,10 @@ export class LiveService {
            * One feed per viewport, and only the newest. The key carries the bounding box, so a
            * sweep across five cities would otherwise leave five parses resident for nothing.
            */
-          this.normalized.clear();
-          this.normalized.set(cacheKey, { at: now.getTime(), feed: work });
+          if (!detail) {
+            this.normalized.clear();
+            this.normalized.set(cacheKey, { at: now.getTime(), feed: work });
+          }
           try {
             normalized = await work;
           } catch (error) {

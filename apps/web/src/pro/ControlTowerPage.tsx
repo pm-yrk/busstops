@@ -54,7 +54,11 @@ export function ControlTowerPage() {
       <IllustrativeBanner metrics={tower.headline} />
       <CoverageWarning message={tower.coverageWarning} />
 
-      <ScopeFilters windowMinutes={windowMinutes} onWindowChange={setWindowMinutes} />
+      <ScopeFilters
+        provenance={tower.provenance}
+        windowMinutes={windowMinutes}
+        onWindowChange={setWindowMinutes}
+      />
 
       <section className="pro-section" aria-labelledby="ct-headline">
         <PixelSectionHeading mark="chart" id="ct-headline">
