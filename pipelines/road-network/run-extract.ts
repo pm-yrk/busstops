@@ -73,13 +73,45 @@ async function main(): Promise<number> {
     writeReport(report);
     return 1;
   }
+  const artifacts = new ArtifactStore(storage.store);
+  const previous = await artifacts.readCurrent<PublishedRoadSegment>(SEGMENT_DATASET);
+  const requested = process.env.ROAD_AREA_IDS?.split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
+  if (requested?.some((id) => !ROAD_AREAS.some((area) => area.id === id))) {
+    throw new Error("Unrecognised ROAD_AREA_IDS entry");
+  }
+  const incremental = Boolean(requested?.length);
+  const segments = new Map(
+    incremental ? previous.records.map((record) => [record.id, record]) : [],
+  );
+  const covered = incremental
+    ? ROAD_AREAS.filter(({ bbox }) =>
+        previous.records.some(({ path }) =>
+          path.some(
+            ({ lat, lon }) =>
+              lat >= bbox.south && lat <= bbox.north && lon >= bbox.west && lon <= bbox.east,
+          ),
+        ),
+      )
+    : [];
+  const coveredIds = new Set(covered.map(({ id }) => id));
+  const targets = incremental
+    ? ROAD_AREAS.filter(({ id }) => requested?.includes(id) && !coveredIds.has(id))
+    : ROAD_AREAS;
+  report.targets = targets.map(({ id }) => id);
+  report.previousReadableSegments = previous.records.length;
+  if (targets.length === 0) {
+    report.outcome = "already_covered";
+    writeReport(report);
+    return 0;
+  }
   const client = new SourceClient("osm", "England (selected urban areas)", 86_400);
-  const segments = new Map<string, PublishedRoadSegment>();
   const perArea: Array<Record<string, unknown>> = [];
   const failed: string[] = [];
-  const covered: (typeof ROAD_AREAS)[number][] = [];
+  let extractedSegments = 0;
 
-  for (const [at, area] of ROAD_AREAS.entries()) {
+  for (const [at, area] of targets.entries()) {
     if (at > 0) await sleep(PAUSE_BETWEEN_AREAS_MS);
     const query = overpassQuery(area.bbox);
     try {
@@ -102,6 +134,7 @@ async function main(): Promise<number> {
        * first with identical geometry rather than publishing the same road twice.
        */
       for (const segment of extracted.segments) segments.set(segment.id, segment);
+      extractedSegments += extracted.segments.length;
       if (extracted.segments.length > 0) covered.push(area);
       perArea.push({
         area: area.id,
@@ -131,11 +164,11 @@ async function main(): Promise<number> {
    * road figures away and look exactly like a network with no roads in it. The previous publish
    * stays current and the gap is reported.
    */
-  if (segments.size === 0) {
+  if (extractedSegments === 0) {
     report.outcome = "no_segments";
     console.error("No segments extracted; the previous publish is unchanged.");
     writeReport(report);
-    return failed.length === ROAD_AREAS.length ? 1 : 0;
+    return failed.length === targets.length ? 1 : 0;
   }
 
   const records = [...segments.values()];
@@ -156,11 +189,7 @@ async function main(): Promise<number> {
     return 1;
   }
 
-  const artifacts = new ArtifactStore(storage.store);
-  const previous = await artifacts.readCurrent<PublishedRoadSegment>(SEGMENT_DATASET);
-  // A stale manifest can survive a missing data object. Its old count cannot protect coverage
-  // that is already unavailable. Keep the shrink check when the previous roads still exist.
-  report.previousReadableSegments = previous.records.length;
+  // A stale manifest may outlive its data object. Keep the shrink check for readable roads.
   await artifacts.publish({
     dataset: SEGMENT_DATASET,
     version: startedAt.toISOString(),

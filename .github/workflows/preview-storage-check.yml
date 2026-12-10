@@ -39,7 +39,7 @@ jobs:
           JS
 
   road-pro:
-    if: contains(github.event.head_commit.message, '[preview-road-pro]')
+    if: contains(github.event.head_commit.message, '[preview-road-pro]') || contains(github.event.head_commit.message, '[preview-road-bristol]')
     runs-on: ubuntu-latest
     timeout-minutes: 18
     env:
@@ -54,7 +54,10 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: npx --no-install tsx pipelines/road-network/run-extract.ts
+        env:
+          ROAD_AREA_IDS: ${{ contains(github.event.head_commit.message, '[preview-road-bristol]') && 'bristol' || '' }}
       - run: npx --no-install tsx pipelines/analytics-batch/run-batch.ts
+        if: contains(github.event.head_commit.message, '[preview-road-pro]')
 
   audit-retention:
     if: contains(github.event.head_commit.message, '[preview-retention-audit]')
