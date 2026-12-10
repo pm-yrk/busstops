@@ -18,6 +18,7 @@ export interface R2BucketLike {
     options?: { range: { offset: number; length: number } },
   ): Promise<{
     text(): Promise<string>;
+    size?: number;
     body?: ReadableStream<Uint8Array> | null;
     /* For the artifacts that are not text: the binary trip shards a journey plan reads. */
     arrayBuffer?(): Promise<ArrayBuffer>;
@@ -48,6 +49,16 @@ export class R2BindingStore implements ObjectStore {
   async get(key: string): Promise<string | null> {
     const object = await this.bucket.get(key);
     return object ? object.text() : null;
+  }
+
+  async getBoundedText(
+    key: string,
+    maximumBytes: number,
+  ): Promise<{ text: string; complete: boolean } | null> {
+    const object = await this.bucket.get(key, { range: { offset: 0, length: maximumBytes + 1 } });
+    if (!object) return null;
+    const text = await object.text();
+    return { text, complete: (object.size ?? text.length) <= maximumBytes };
   }
 
   /**

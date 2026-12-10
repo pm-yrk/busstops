@@ -6,7 +6,7 @@ import {
   encodeDepartureShard,
   type DepartureRow,
 } from "@busstops/pipeline-static-network";
-import { DepartureReader } from "./departure-reader.js";
+import { DepartureReader, readBoundedDepartureRows } from "./departure-reader.js";
 
 const VERSION = "2026-09-17T05:35:55.601Z";
 const SERVICE_DATE = "2026-09-17";
@@ -287,4 +287,18 @@ describe("reading the departures due at a stop", () => {
     expect(reads.length, "the second read came from the cache").toBe(afterFirst);
     expect(again.rows.length).toBeGreaterThan(0);
   });
+});
+
+it("finds a complete stop line in a bounded shard without claiming the rest is empty", () => {
+  const match = row(ATCO, "2026-09-17T09:12:00Z", "42");
+  const encoded = encodeDepartureShard(SERVICE_DATE, [
+    match,
+    row("1800SB99999", "2026-09-17T09:05:00Z", "17"),
+  ]);
+  const truncated = encoded.slice(0, encoded.lastIndexOf("\n") + 4);
+  expect(readBoundedDepartureRows({ text: truncated, complete: false }, ATCO)).toEqual([match]);
+  expect(() =>
+    readBoundedDepartureRows({ text: truncated, complete: false }, "1800SB99999"),
+  ).toThrow(/read budget/);
+  expect(readBoundedDepartureRows({ text: encoded, complete: true }, "1800SB00000")).toEqual([]);
 });

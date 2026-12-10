@@ -90,11 +90,42 @@ const MAX_CACHED_BOARDS = 16;
  */
 const MAX_CACHED_ROWS = 8_000;
 
+type DepartureStore = ObjectStore & {
+  getBoundedText?: (
+    key: string,
+    maximumBytes: number,
+  ) => Promise<{ text: string; complete: boolean } | null>;
+};
+
+/** Native string search avoids visiting every earlier stop line in JavaScript. */
+export function readBoundedDepartureRows(
+  { text, complete }: { text: string; complete: boolean },
+  atcoCode: string,
+): DepartureRow[] {
+  const firstBreak = text.indexOf("\n");
+  if (firstBreak < 0 && !complete) {
+    throw new Error("Departure shard exceeds the direct journey read budget");
+  }
+  if (!text.startsWith('{"v":1,')) throw new Error("Unrecognised departure shard header");
+  const match = text.indexOf(`\n${departureStopLinePrefix(atcoCode)}`);
+  if (match < 0 && complete) return [];
+  const end = match < 0 ? -1 : text.indexOf("\n", match + 1);
+  if (!complete && (match < 0 || end < 0)) {
+    throw new Error("Departure shard exceeds the direct journey read budget");
+  }
+  const header = departureShardHeader(text.slice(0, firstBreak));
+  return expandDepartureStopLine(
+    header,
+    atcoCode,
+    text.slice(match + 1, end < 0 ? undefined : end),
+  );
+}
+
 export class DepartureReader {
   private readonly boards = new Map<string, CachedStopRows>();
 
   constructor(
-    private readonly store: ObjectStore,
+    private readonly store: DepartureStore,
     private readonly ttlMs = TTL_MS,
   ) {}
 
@@ -177,7 +208,11 @@ export class DepartureReader {
     const objectKey = objectKeyFor(dataset, version);
     let rows: DepartureRow[] | null;
 
-    if (canStream(this.store)) {
+    if (maxScanChars !== undefined && this.store.getBoundedText) {
+      const loaded = await this.store.getBoundedText(objectKey, maxScanChars);
+      if (loaded === null) return null;
+      rows = readBoundedDepartureRows(loaded, atcoCode);
+    } else if (canStream(this.store)) {
       /*
        * Two lines out of about thirty thousand: the header, and this stop's own.
        *

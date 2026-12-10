@@ -14,6 +14,7 @@ import { WeatherReader } from "./weather-reader.js";
 import { DepartureReader } from "./departure-reader.js";
 import { confirmedVehicleCall, vehicleTimetable } from "./vehicle-timetable.js";
 import {
+  ArtifactStore,
   boundingBoxAreaSquareDegrees,
   corridorBoundingBox,
   decodeRecentTrace,
@@ -23,6 +24,7 @@ import {
   londonDateString,
 } from "@busstops/pipeline-core";
 import { liveVehicleObservation } from "@busstops/adapters";
+import { SHARDED } from "@busstops/pipeline-static-network";
 import { matchObservation, stopsAheadWindow } from "@busstops/matching";
 
 import { R2BindingStore, readFeatureFlags, type WorkerEnv } from "./env.js";
@@ -2959,8 +2961,10 @@ router.get("/v1/direct-journeys/calls/:atco", async (_request, { env, params }) 
   const atco = (params.atco ?? "").toUpperCase();
   if (!/^[a-z0-9]{5,16}$/i.test(atco))
     return errorResponse("bad_request", "Invalid stop code", 400);
-  const index = await network?.networkIndex();
-  if (!index || !departures2) {
+  const publication = env.ARTIFACTS
+    ? await new ArtifactStore(new R2BindingStore(env.ARTIFACTS)).readManifest(SHARDED.index)
+    : null;
+  if (!publication || !departures2) {
     return errorResponse(
       "upstream_unavailable",
       "Timetables are unavailable at the moment.",
@@ -2984,7 +2988,7 @@ router.get("/v1/direct-journeys/calls/:atco", async (_request, { env, params }) 
       [serviceDate],
       start,
       end,
-      index.version,
+      publication.version,
       now.getTime(),
       scanCharsPerDate,
     );
