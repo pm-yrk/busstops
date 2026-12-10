@@ -24,6 +24,9 @@ export interface R2StoreConfig {
 const LIST_PAGE_SIZE = 1000;
 const MAX_LIST_PAGES = 100;
 
+/** Leave headroom for concurrent publishes and the delay in Cloudflare's storage metrics. */
+export const R2_OPTIONAL_PUBLISH_LIMIT_BYTES = 9_500_000_000;
+
 export class R2ObjectStore implements ObjectStore {
   private readonly fetchImpl: typeof fetch;
   private readonly timeoutMs: number;
@@ -189,6 +192,30 @@ export class R2ObjectStore implements ObjectStore {
     if (!response.ok && response.status !== 404) {
       throw new Error(`R2 delete failed for ${key}: ${response.status}`);
     }
+  }
+
+  /** Account-wide current storage, including metadata and multipart uploads. */
+  async accountStorageBytes(): Promise<number> {
+    const url = `https://api.cloudflare.com/client/v4/accounts/${this.config.accountId}/r2/metrics`;
+    const response = await this.request(url, { method: "GET" });
+    if (!response.ok) throw new Error(`R2 account metrics failed: ${response.status}`);
+    type Size = { payloadSize: number; metadataSize: number };
+    type StorageClass = { published?: Size; uploaded?: Size };
+    const body = (await response.json()) as {
+      success?: boolean;
+      result?: { standard?: StorageClass; infrequentAccess?: StorageClass };
+    };
+    if (!body.success || !body.result?.standard) {
+      throw new Error("R2 account metrics did not report Standard storage");
+    }
+    const sizes = [body.result.standard, body.result.infrequentAccess]
+      .flatMap((storageClass) => [storageClass?.published, storageClass?.uploaded])
+      .filter((size): size is Size => size !== undefined)
+      .flatMap((size) => [size.payloadSize, size.metadataSize]);
+    if (sizes.length === 0 || sizes.some((size) => !Number.isSafeInteger(size) || size < 0)) {
+      throw new Error("R2 account metrics reported invalid storage sizes");
+    }
+    return sizes.reduce((total, size) => total + size, 0);
   }
 
   async list(prefix: string): Promise<string[]> {

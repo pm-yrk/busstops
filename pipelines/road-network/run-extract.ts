@@ -23,6 +23,7 @@ import {
   SourceClient,
   annotateReport,
   r2StoreFromEnv,
+  R2_OPTIONAL_PUBLISH_LIMIT_BYTES,
 } from "@busstops/pipeline-core";
 import {
   ROAD_AREAS,
@@ -39,7 +40,8 @@ const SEGMENT_DATASET = "network/segments";
  * changes over months, not minutes.
  */
 const PAUSE_BETWEEN_AREAS_MS = 5_000;
-const QUERY_TIMEOUT_MS = 180_000;
+const QUERY_TIMEOUT_MS = 75_000;
+const MAX_ROAD_BYTES = 32_000_000;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -63,10 +65,18 @@ async function main(): Promise<number> {
    * A day's freshness allowance, because a road network is not a live feed: OSM's roads change
    * over months, and calling a week-old extraction stale would be a health warning about nothing.
    */
+  const before = await storage.store.accountStorageBytes();
+  if (before + MAX_ROAD_BYTES > R2_OPTIONAL_PUBLISH_LIMIT_BYTES) {
+    report.outcome = "storage_budget";
+    report.accountBytes = before;
+    writeReport(report);
+    return 1;
+  }
   const client = new SourceClient("osm", "England (selected urban areas)", 86_400);
   const segments = new Map<string, PublishedRoadSegment>();
   const perArea: Array<Record<string, unknown>> = [];
   const failed: string[] = [];
+  const covered: (typeof ROAD_AREAS)[number][] = [];
 
   for (const [at, area] of ROAD_AREAS.entries()) {
     if (at > 0) await sleep(PAUSE_BETWEEN_AREAS_MS);
@@ -79,7 +89,7 @@ async function main(): Promise<number> {
        */
       const payload = await client.fetchJson<unknown>(
         `${OVERPASS_URL}?data=${encodeURIComponent(query)}`,
-        { timeoutMs: QUERY_TIMEOUT_MS, maxAttempts: 3, headers: OVERPASS_HEADERS },
+        { timeoutMs: QUERY_TIMEOUT_MS, maxAttempts: 2, headers: OVERPASS_HEADERS },
       );
       const extracted = segmentsFromOverpass(payload, {
         retrievedAt: startedAt.toISOString(),
@@ -91,6 +101,7 @@ async function main(): Promise<number> {
        * first with identical geometry rather than publishing the same road twice.
        */
       for (const segment of extracted.segments) segments.set(segment.id, segment);
+      if (extracted.segments.length > 0) covered.push(area);
       perArea.push({
         area: area.id,
         segments: extracted.segments.length,
@@ -126,21 +137,39 @@ async function main(): Promise<number> {
     return failed.length === ROAD_AREAS.length ? 1 : 0;
   }
 
+  const records = [...segments.values()];
+  const bytes = records.reduce(
+    (sum, record) => sum + Buffer.byteLength(JSON.stringify(record)) + 1,
+    0,
+  );
+  const accountBytes = await storage.store.accountStorageBytes();
+  report.accountBytes = accountBytes;
+  report.estimatedPublishBytes = bytes;
+  // Include space for the manifest and preserve a margin for other jobs that share the account.
+  if (bytes > MAX_ROAD_BYTES || accountBytes + bytes + 4096 > R2_OPTIONAL_PUBLISH_LIMIT_BYTES) {
+    report.outcome = "storage_budget";
+    console.error(
+      `Road segments need ${bytes} bytes with ${accountBytes} already stored. No data published.`,
+    );
+    writeReport(report);
+    return 1;
+  }
+
   const artifacts = new ArtifactStore(storage.store);
   await artifacts.publish({
     dataset: SEGMENT_DATASET,
     version: startedAt.toISOString(),
-    records: [...segments.values()],
+    records,
     schemaVersion: "1.0.0",
     sources: ["osm"],
     // True whenever an area could not be read, and true in general: this is six urban areas.
     partialCoverage: true,
-    notes: `${describeCoverage()} ${OSM_ATTRIBUTION}.${failed.length > 0 ? ` Not extracted this run: ${failed.join(", ")}.` : ""}`,
+    notes: `${describeCoverage(covered)} ${OSM_ATTRIBUTION}.${failed.length > 0 ? ` Not extracted this run: ${failed.join(", ")}.` : ""}`,
   });
 
   report.outcome = "published";
   console.log(
-    `Published ${segments.size} road segment(s) across ${ROAD_AREAS.length - failed.length} of ${ROAD_AREAS.length} area(s).`,
+    `Published ${segments.size} road segment(s) across ${covered.length} of ${ROAD_AREAS.length} area(s).`,
   );
   writeReport(report);
   return 0;
