@@ -8,6 +8,10 @@ on:
   schedule:
     - cron: "10 * * * *"
   workflow_dispatch:
+  workflow_run:
+    workflows: ["Intelligence — bounded live collection"]
+    branches: [main]
+    types: [completed]
 
 permissions:
   contents: read
@@ -18,9 +22,14 @@ concurrency:
 
 jobs:
   batch:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 33
     steps:
+      - name: Allow the latest observations to settle
+        if: github.event_name == 'workflow_run'
+        run: sleep 900
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
@@ -67,7 +76,7 @@ jobs:
     timeout-minutes: 15
     # Runs regardless of the batch outcome: expiry must never be blocked by an analytics failure.
     needs: batch
-    if: always()
+    if: always() && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     steps:
       - uses: actions/checkout@v4
 
