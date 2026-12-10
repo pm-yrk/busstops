@@ -15,7 +15,7 @@ import {
 } from "../components/primitives.js";
 import { planDirectJourney } from "../lib/direct-journeys.js";
 import { apiClient, ApiError } from "../lib/api.js";
-import { formatLondonTime, minutesLabel } from "../lib/format.js";
+import { distanceLabel, formatLondonTime, minutesLabel } from "../lib/format.js";
 import { savedPlatform, suggestPlatform, walkingUrlFor } from "../lib/navigation-handoff.js";
 import "./JourneyPage.css";
 
@@ -231,6 +231,7 @@ function JourneyPlanner() {
           id="journey-origin"
           label="From"
           value={origin}
+          near={destination}
           onChange={setOrigin}
           onUseLocation={useMyLocation}
         />
@@ -238,6 +239,7 @@ function JourneyPlanner() {
           id="journey-destination"
           label="To"
           value={destination}
+          near={origin}
           onChange={setDestination}
         />
         <button type="submit" disabled={!origin || !destination || planning}>
@@ -428,12 +430,14 @@ function EndpointPicker({
   id,
   label,
   value,
+  near,
   onChange,
   onUseLocation,
 }: {
   id: string;
   label: string;
   value: Endpoint;
+  near: Endpoint;
   onChange: (endpoint: Endpoint) => void;
   onUseLocation?: () => void;
 }) {
@@ -441,21 +445,28 @@ function EndpointPicker({
   const [results, setResults] = useState<SearchResult[]>([]);
   const [searching, setSearching] = useState(false);
 
-  const search = useCallback(async (text: string) => {
-    if (text.trim().length < 2) {
-      setResults([]);
-      return;
-    }
-    setSearching(true);
-    try {
-      const response = await apiClient.search(text);
-      setResults(response.data.results.filter((result) => result.coordinate).slice(0, 6));
-    } catch {
-      setResults([]);
-    } finally {
-      setSearching(false);
-    }
-  }, []);
+  useEffect(() => {
+    if (value || query.trim().length < 2) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      setSearching(true);
+      void apiClient.search(query, near ?? undefined, controller.signal).then(
+        (response) => {
+          if (!controller.signal.aborted) {
+            setResults(response.data.results.filter((result) => result.coordinate).slice(0, 6));
+            setSearching(false);
+          }
+        },
+        () => {
+          if (!controller.signal.aborted) setSearching(false);
+        },
+      );
+    }, 275);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [near, query, value]);
 
   return (
     <div className="endpoint-picker">
@@ -478,7 +489,8 @@ function EndpointPicker({
               placeholder="Search for a stop or place"
               onChange={(event) => {
                 setQuery(event.target.value);
-                void search(event.target.value);
+                setResults([]);
+                setSearching(false);
               }}
             />
             {onUseLocation ? (
@@ -494,18 +506,26 @@ function EndpointPicker({
                 <li key={`${result.kind}-${result.id}`}>
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      setQuery("");
+                      setResults([]);
+                      setSearching(false);
                       onChange({
                         label: result.title,
                         lat: result.coordinate!.lat,
                         lon: result.coordinate!.lon,
-                      })
-                    }
+                      });
+                    }}
                   >
                     <strong>{result.title}</strong>
                     {result.subtitle ? (
                       <span className="muted small">{result.subtitle}</span>
                     ) : null}
+                    {result.distanceMetres === undefined ? null : (
+                      <span className="muted small">
+                        {distanceLabel(result.distanceMetres)} away
+                      </span>
+                    )}
                   </button>
                 </li>
               ))}
