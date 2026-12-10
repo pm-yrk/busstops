@@ -157,12 +157,17 @@ async function main(): Promise<number> {
   }
 
   const artifacts = new ArtifactStore(storage.store);
+  const previous = await artifacts.readCurrent<PublishedRoadSegment>(SEGMENT_DATASET);
+  // A stale manifest can survive a missing data object. Its old count cannot protect coverage
+  // that is already unavailable. Keep the shrink check when the previous roads still exist.
+  report.previousReadableSegments = previous.records.length;
   await artifacts.publish({
     dataset: SEGMENT_DATASET,
     version: startedAt.toISOString(),
     records,
     schemaVersion: "1.0.0",
     sources: ["osm"],
+    ...(previous.records.length === 0 ? { maximumShrinkFraction: 1 } : {}),
     // True whenever an area could not be read, and true in general: this is six urban areas.
     partialCoverage: true,
     notes: `${describeCoverage(covered)} ${OSM_ATTRIBUTION}.${failed.length > 0 ? ` Not extracted this run: ${failed.join(", ")}.` : ""}`,
