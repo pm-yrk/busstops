@@ -3,7 +3,9 @@ name: Measure preview account storage
 on:
   push:
     branches: [claude/bus-stops-platform-build-f7qztb]
-    paths: [.github/workflows/preview-storage-check.yml]
+    paths:
+      - .github/workflows/preview-storage-check.yml
+      - pipelines/road-network/run-extract.ts
 
 permissions:
   contents: read

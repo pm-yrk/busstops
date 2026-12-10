@@ -41,7 +41,8 @@ const SEGMENT_DATASET = "network/segments";
  */
 const PAUSE_BETWEEN_AREAS_MS = 5_000;
 const QUERY_TIMEOUT_MS = 75_000;
-const MAX_ROAD_BYTES = 32_000_000;
+// Six measured urban extracts used 32.93 MB of JSONL.
+const MAX_ROAD_BYTES = 40_000_000;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
