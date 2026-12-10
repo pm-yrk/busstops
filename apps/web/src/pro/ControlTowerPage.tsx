@@ -128,7 +128,11 @@ export function ControlTowerPage() {
             ))}
           </ul>
         ) : (
-          <p className="muted small">Every source is reporting normally.</p>
+          <p className="muted small">
+            {tower.sourceHealth.healthy > 0
+              ? "Every checked source is reporting normally."
+              : "Source checks are unavailable at the moment."}
+          </p>
         )}
       </section>
 

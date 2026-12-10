@@ -85,7 +85,7 @@ export function DataModeBanner({
     return (
       <div className="pro-mode pro-mode--stale" role="status" data-testid="pro-data-mode">
         <PixelClock size={18} className="pro-mode__mark" />
-        <strong>Historical demo · Real observations, {spokenAge(ageSeconds)} old</strong>
+        <strong>Historical measurements · Real observations, {spokenAge(ageSeconds)} old</strong>
         <p>
           These figures come from observed vehicle data rather than a demonstration snapshot, but
           the newest settled measurement behind them ended {spokenAge(ageSeconds)} ago. Read them as
