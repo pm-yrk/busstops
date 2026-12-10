@@ -13,6 +13,8 @@ import {
   ArtifactStore,
   annotateReport,
   r2StoreFromEnv,
+  R2_OPTIONAL_PUBLISH_LIMIT_BYTES,
+  type ObjectStore,
   numberFromEnv,
   positiveNumberFromEnv,
 } from "@busstops/pipeline-core";
@@ -27,6 +29,8 @@ import { joinObservationsToRoutes } from "./src/route-join.js";
 
 const OBSERVATION_DATASET = "intelligence/observations";
 const SEGMENT_DATASET = "network/segments";
+const MAX_BATCH_WRITE_BYTES = 8_000_000;
+const MAX_BATCH_WRITES = 16;
 
 async function main(): Promise<number> {
   const startedAt = new Date();
@@ -176,6 +180,29 @@ async function main(): Promise<number> {
       `against ${operators.records.length} operator(s) and ${services.records.length} service(s)`,
   );
 
+  const accountBytes = await store.accountStorageBytes();
+  report.accountBytes = accountBytes;
+  if (accountBytes + MAX_BATCH_WRITE_BYTES > R2_OPTIONAL_PUBLISH_LIMIT_BYTES) {
+    report.outcome = "storage_budget";
+    console.warn("Storage is near the free limit. Keeping the last published analytics.");
+    writeReport(report);
+    return 0;
+  }
+  let writeBytes = 0;
+  let writes = 0;
+  const budgetedStore: ObjectStore = {
+    get: (key) => store.get(key),
+    delete: (key) => store.delete(key),
+    list: (prefix) => store.list(prefix),
+    put: async (key, body) => {
+      writeBytes += Buffer.byteLength(body);
+      writes += 1;
+      if (writeBytes > MAX_BATCH_WRITE_BYTES || writes > MAX_BATCH_WRITES) {
+        throw new Error("Analytics publication exceeded its write budget");
+      }
+      await store.put(key, body);
+    },
+  };
   const utilization = numberFromEnv(process.env.BUDGET_UTILIZATION, 0);
   const result = await runAnalyticsBatch(
     {
@@ -200,7 +227,7 @@ async function main(): Promise<number> {
       governorState: classify(utilization, utilization),
     },
     {
-      store,
+      store: budgetedStore,
       budgetMs: positiveNumberFromEnv(process.env.BATCH_BUDGET_MS, 300000),
       version: startedAt.toISOString(),
     },
@@ -213,6 +240,7 @@ async function main(): Promise<number> {
     metrics: stage.metrics,
   }));
   report.notes = [...result.notes, ...result.report.stages.flatMap((stage) => stage.notes)];
+  report.storageWrites = { writes, bytes: writeBytes };
   report.samples = result.samples.length;
   report.incidents = result.incidents.length;
   /*
@@ -253,7 +281,10 @@ async function main(): Promise<number> {
   }
 
   if (result.publish && !result.publish.complete) {
-    const rolledBack = await rollbackIntelligence(store);
+    const rolledBack = await rollbackIntelligence(
+      store,
+      result.publish.published.map((manifest) => manifest.dataset),
+    );
     report.outcome = "rolled_back";
     report.rolledBack = rolledBack;
     report.failed = result.publish.failed;

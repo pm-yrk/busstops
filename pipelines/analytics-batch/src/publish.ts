@@ -215,10 +215,13 @@ export async function publishIntelligence(
 }
 
 /** Rolls the intelligence datasets back to their previous good versions. */
-export async function rollbackIntelligence(store: ObjectStore): Promise<string[]> {
+export async function rollbackIntelligence(
+  store: ObjectStore,
+  datasets: readonly string[] = Object.values(INTELLIGENCE_DATASETS),
+): Promise<string[]> {
   const artifacts = new ArtifactStore(store);
   const rolledBack: string[] = [];
-  for (const dataset of Object.values(INTELLIGENCE_DATASETS)) {
+  for (const dataset of datasets) {
     const manifest = await artifacts.rollback(dataset);
     if (manifest) rolledBack.push(`${dataset}@${manifest.version}`);
   }

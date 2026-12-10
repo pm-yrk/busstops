@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { R2ObjectStore } from "./r2-store.js";
 
 /**
@@ -234,4 +234,31 @@ describe("R2ObjectStore listing", () => {
     });
     await expect(store.listDetailed("data/")).rejects.toThrow(/R2 list failed/);
   });
+});
+
+it("measures R2 storage across classes and includes pending uploads", async () => {
+  const size = (payloadSize: number, metadataSize: number) => ({ payloadSize, metadataSize });
+  const fetchImpl = vi.fn(
+    async () =>
+      new Response(
+        JSON.stringify({
+          success: true,
+          result: {
+            standard: { published: size(100, 10), uploaded: size(20, 2) },
+            infrequentAccess: { published: size(30, 3) },
+          },
+        }),
+      ),
+  );
+  const store = new R2ObjectStore({
+    fetchImpl,
+    accountId: "account",
+    bucket: "preview",
+    apiToken: "test",
+  });
+  await expect(store.accountStorageBytes()).resolves.toBe(165);
+  expect(fetchImpl).toHaveBeenCalledWith(
+    "https://api.cloudflare.com/client/v4/accounts/account/r2/metrics",
+    expect.objectContaining({ method: "GET" }),
+  );
 });
