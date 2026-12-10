@@ -12,7 +12,7 @@ import { DisruptionReader, noticesFor } from "./disruption-reader.js";
 import { stopAccessibility } from "./stop-accessibility.js";
 import { WeatherReader } from "./weather-reader.js";
 import { DepartureReader } from "./departure-reader.js";
-import { vehicleTimetable } from "./vehicle-timetable.js";
+import { confirmedVehicleCall, vehicleTimetable } from "./vehicle-timetable.js";
 import {
   boundingBoxAreaSquareDegrees,
   corridorBoundingBox,
@@ -20,6 +20,7 @@ import {
   isPlausibleEnglandCoordinate,
   recentTraceBucket,
   recentTraceKey,
+  londonDateString,
 } from "@busstops/pipeline-core";
 import { liveVehicleObservation } from "@busstops/adapters";
 import { matchObservation, stopsAheadWindow } from "@busstops/matching";
@@ -2161,12 +2162,16 @@ router.get("/v1/vehicles/:ref", async (_request, { env, params, url }) => {
           .map((index) => pattern.stopSequence[index])
           .filter((stopId): stopId is string => stopId !== undefined)
       : [];
+  const timetableDate =
+    observed.serviceDate ??
+    (observed.journeyRef && observed.originAimedAt
+      ? londonDateString(new Date(observed.originAimedAt))
+      : undefined);
   const exactTrip =
-    observed.serviceDate &&
-    (observed.journeyRef || (observed.originAtcoCode && observed.originAimedAt))
+    timetableDate && (observed.journeyRef || (observed.originAtcoCode && observed.originAimedAt))
       ? {
           ...(observed.journeyRef ? { ref: observed.journeyRef } : {}),
-          serviceDate: observed.serviceDate,
+          serviceDate: timetableDate,
           ...(observed.originAimedAt ? { originAimedAt: observed.originAimedAt } : {}),
           observedAtMs: observed.observedAtMs,
         }
@@ -2192,6 +2197,7 @@ router.get("/v1/vehicles/:ref", async (_request, { env, params, url }) => {
             {
               ...exactTrip,
               originMatches:
+                Boolean(observed.serviceDate) &&
                 observed.originAtcoCode?.toUpperCase() === origin.atcoCode.toUpperCase(),
             },
             {
@@ -2215,12 +2221,12 @@ router.get("/v1/vehicles/:ref", async (_request, { env, params, url }) => {
             const stop = stopId === undefined ? undefined : nextStopsById.get(stopId);
             if (stopId === undefined || !stop) return null;
             const passed = window.nextStopIndex === null || index < window.nextStopIndex;
-            const calls =
+            const call =
               !passed &&
+              observed.calls?.length &&
               pattern.stopSequence.indexOf(stopId) === pattern.stopSequence.lastIndexOf(stopId)
-                ? (observed.calls?.filter((call) => call.atcoCode === stop.atcoCode) ?? [])
-                : [];
-            const call = calls.length === 1 ? calls[0] : undefined;
+                ? confirmedVehicleCall(observed.calls, stop.atcoCode)
+                : undefined;
             const seconds = timetable?.[index];
             const expected =
               call?.expectedAt && Date.parse(call.expectedAt) >= now.getTime()

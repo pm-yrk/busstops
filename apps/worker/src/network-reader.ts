@@ -4287,6 +4287,7 @@ export class NetworkReader {
     const stops = hits.map(presentHit).map((hit) => ({
       id: hit.entry.id,
       title: hit.entry.title,
+      ...(hit.entry.codes[0] ? { atcoCode: hit.entry.codes[0] } : {}),
       ...(hit.entry.subtitle === undefined ? {} : { subtitle: hit.entry.subtitle }),
       coordinate: hit.entry.coordinate ?? coordinate,
       distanceMetres: hit.distanceMetres ?? 0,

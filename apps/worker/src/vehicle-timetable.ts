@@ -1,3 +1,4 @@
+import type { LiveVehicleCall } from "@busstops/adapters";
 import type { Coordinate } from "@busstops/contracts";
 import { objectKeyFor, objectKeyForBytes, tileIdFor } from "@busstops/pipeline-core";
 import {
@@ -9,6 +10,25 @@ import {
 } from "@busstops/pipeline-static-network";
 import { streamLines } from "./stream-lines.js";
 import { R2BindingStore, type R2BucketLike } from "./env.js";
+
+/** A feed can repeat the monitored call in its onward calls. Keep each agreed time. */
+export function confirmedVehicleCall(
+  calls: readonly LiveVehicleCall[],
+  atcoCode: string,
+): { scheduledAt: string | null; expectedAt: string | null } {
+  const match = atcoCode.toUpperCase();
+  const scheduled = new Set<string>();
+  const expected = new Set<string>();
+  for (const call of calls) {
+    if (call.atcoCode.toUpperCase() !== match) continue;
+    if (call.scheduledAt) scheduled.add(call.scheduledAt);
+    if (call.expectedAt) expected.add(call.expectedAt);
+  }
+  return {
+    scheduledAt: scheduled.size === 1 ? scheduled.values().next().value! : null,
+    expectedAt: expected.size === 1 ? expected.values().next().value! : null,
+  };
+}
 
 const MAX_SCAN_CHARS = 128 * 1024;
 const MAX_SHARD_BYTES = 2 * 1024 * 1024;

@@ -6,7 +6,7 @@ import {
   TRIP_TILE_DEGREES,
   tripWindowFor,
 } from "@busstops/pipeline-static-network";
-import { vehicleTimetable } from "./vehicle-timetable.js";
+import { confirmedVehicleCall, vehicleTimetable } from "./vehicle-timetable.js";
 
 it("reads the published binary timetable and uses the exact pattern, trip and origin time", async () => {
   const pattern = { id: "pattern-A", firstStop: { lat: 53.8, lon: -1.55 }, length: 2 };
@@ -79,4 +79,21 @@ it("uses a unique dated trip reference without an aimed origin time", async () =
   const ambiguous = { ...correct, t: [start, start + 700] };
   bucket.get.mockResolvedValue(makeBody([correct, ambiguous]));
   await expect(vehicleTimetable(bucket, "v1", trip, pattern)).resolves.toBeNull();
+});
+
+it("combines matching live call fields while leaving conflicting predictions unavailable", () => {
+  const scheduledAt = "2026-12-10T09:00:00Z";
+  const expectedAt = "2026-12-10T09:04:00Z";
+  const calls = [
+    { atcoCode: "4500test", scheduledAt, expectedAt: null },
+    { atcoCode: "4500TEST", scheduledAt, expectedAt },
+    { atcoCode: "4500OTHER", scheduledAt: null, expectedAt: "2026-12-10T09:17:00Z" },
+  ];
+  expect(confirmedVehicleCall(calls, "4500TEST")).toEqual({ scheduledAt, expectedAt });
+  expect(
+    confirmedVehicleCall(
+      [...calls, { atcoCode: "4500TEST", scheduledAt, expectedAt: "2026-12-10T09:07:00Z" }],
+      "4500TEST",
+    ),
+  ).toEqual({ scheduledAt, expectedAt: null });
 });

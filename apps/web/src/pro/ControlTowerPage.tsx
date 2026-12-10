@@ -70,7 +70,7 @@ export function ControlTowerPage() {
           <p className="pro-note">
             A bus can report more than one position.{" "}
             {tower.latestCollection.partialCoverage ? "Collection coverage was partial. " : ""}The
-            measured analytics below have their own date.
+            road analytics below have their own date and cover selected urban areas.
           </p>
         </section>
       )}
