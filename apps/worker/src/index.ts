@@ -2162,13 +2162,13 @@ router.get("/v1/vehicles/:ref", async (_request, { env, params, url }) => {
           .filter((stopId): stopId is string => stopId !== undefined)
       : [];
   const exactTrip =
-    (observed.journeyRef || observed.originAtcoCode) &&
     observed.serviceDate &&
-    observed.originAimedAt
+    (observed.journeyRef || (observed.originAtcoCode && observed.originAimedAt))
       ? {
           ...(observed.journeyRef ? { ref: observed.journeyRef } : {}),
           serviceDate: observed.serviceDate,
-          originAimedAt: observed.originAimedAt,
+          ...(observed.originAimedAt ? { originAimedAt: observed.originAimedAt } : {}),
+          observedAtMs: observed.observedAtMs,
         }
       : null;
   const originStopId = exactTrip && window ? pattern?.stopSequence[0] : undefined;
@@ -2944,6 +2944,62 @@ router.get("/v1/search", async (_request, { env, url }) => {
   );
 });
 
+// A small, stop-scoped timetable read for the browser's bounded direct-journey search.
+router.get("/v1/direct-journeys/calls/:atco", async (_request, { env, params }) => {
+  const state = governorState(env);
+  if (!readFeatureFlags(env).directJourneyPlanner || state === "red" || state === "critical") {
+    return errorResponse("feature_unavailable", "Direct journey planning is unavailable.", 503, 60);
+  }
+  const atco = (params.atco ?? "").toUpperCase();
+  if (!/^[a-z0-9]{5,16}$/i.test(atco))
+    return errorResponse("bad_request", "Invalid stop code", 400);
+  const index = await network?.networkIndex();
+  if (!index || !departures2) {
+    return errorResponse(
+      "upstream_unavailable",
+      "Timetables are unavailable at the moment.",
+      503,
+      60,
+    );
+  }
+
+  // Round the time window so returning clients can reuse a recent response.
+  const now = new Date();
+  const start = Math.floor(now.getTime() / 120_000) * 120;
+  const end = start + 3 * 3600;
+  const serviceDates = serviceDatesForBoard(now).slice(0, 2);
+  const calls = [];
+  let complete = true;
+  for (const serviceDate of serviceDates) {
+    const read = await departures2.forStop(
+      atco,
+      [serviceDate],
+      start,
+      end,
+      index.version,
+      now.getTime(),
+      1_000_000,
+    );
+    if (read.failures.length || read.shardsMissing) complete = false;
+    for (const row of read.rows) {
+      if (calls.length >= 180) {
+        complete = false;
+        break;
+      }
+      calls.push({
+        trip: `${serviceDate}:${row.j}`,
+        pattern: row.p,
+        route: routeBadgeName(row.r),
+        destination: passengerName(row.d),
+        time: row.t,
+      });
+    }
+  }
+  return json({ calls, complete }, 120, {
+    "Cache-Control": `public, max-age=${complete ? 120 : 30}`,
+  });
+});
+
 router.get("/v1/nearby", async (_request, { env, url }) => {
   const state = governorState(env);
   const lat = Number(url.searchParams.get("lat"));
@@ -2998,6 +3054,7 @@ router.get("/v1/nearby", async (_request, { env, url }) => {
           // reads one shape for search results and nearby results alike.
           kind: "stop" as const,
           id: stop.id,
+          ...(stop.atcoCode === undefined ? {} : { atcoCode: stop.atcoCode }),
           title: stop.title,
           ...(stop.subtitle === undefined ? {} : { subtitle: stop.subtitle }),
           coordinate: stop.coordinate,

@@ -13,19 +13,33 @@ import { R2BindingStore, type R2BucketLike } from "./env.js";
 const MAX_SCAN_CHARS = 128 * 1024;
 const MAX_SHARD_BYTES = 2 * 1024 * 1024;
 
-/** Read one bounded shard only when the vehicle identifies the trip and its scheduled start. */
+/** Read one bounded timetable shard for a vehicle matched to a route pattern. */
 export async function vehicleTimetable(
   bucket: R2BucketLike,
   version: string,
-  trip: { ref?: string; serviceDate: string; originAimedAt: string; originMatches?: boolean },
+  trip: {
+    ref?: string;
+    serviceDate: string;
+    originAimedAt?: string;
+    originMatches?: boolean;
+    observedAtMs?: number;
+  },
   pattern: { id: string; firstStop: Coordinate; length: number },
 ): Promise<readonly number[] | null> {
-  const start = Date.parse(trip.originAimedAt) / 1000;
-  if (!Number.isInteger(start) || !Number.isFinite(Date.parse(trip.serviceDate))) return null;
+  const scheduledStart = Date.parse(trip.originAimedAt ?? "") / 1000;
+  const hasScheduledStart = Number.isInteger(scheduledStart);
+  const observed = Math.floor((trip.observedAtMs ?? Number.NaN) / 1000);
+  const anchor = hasScheduledStart ? scheduledStart : observed;
+  if (!Number.isInteger(anchor) || !Number.isFinite(Date.parse(trip.serviceDate))) return null;
+  if (!hasScheduledStart && !trip.ref) return null;
+  const plausible = (first: number, last: number) =>
+    hasScheduledStart
+      ? first === scheduledStart
+      : observed >= first - 1800 && observed <= last + 5400;
   const dataset = patternTripsDataset(
     trip.serviceDate,
     tileIdFor(pattern.firstStop, TRIP_TILE_DEGREES),
-    tripWindowFor(start, trip.serviceDate),
+    tripWindowFor(anchor, trip.serviceDate),
   );
   let originMatch: readonly number[] | null = null;
   let ambiguous = false;
@@ -41,13 +55,18 @@ export async function vehicleTimetable(
     const bytes = await binary.arrayBuffer();
     if (bytes.byteLength > MAX_SHARD_BYTES) return null;
     const shard = new PatternTripShard(bytes);
+    let patternIndex = 0;
+    while (patternIndex < shard.patternCount && shard.patternId(patternIndex) !== pattern.id) {
+      patternIndex += 1;
+    }
+    if (patternIndex === shard.patternCount) return null;
     for (let i = 0; i < shard.tripCount; i += 1) {
-      if (shard.firstDeparture(i) !== start || shard.callsIn(i) !== pattern.length) continue;
-      if (shard.patternId(shard.patternOf(i)) !== pattern.id) continue;
+      if (shard.patternOf(i) !== patternIndex || shard.callsIn(i) !== pattern.length) continue;
+      if (!plausible(shard.firstDeparture(i), shard.lastDeparture(i))) continue;
       const exact = trip.ref !== undefined && shard.tripId(i) === trip.ref;
-      if (!exact && !trip.originMatches) continue;
+      if (!exact && !(hasScheduledStart && trip.originMatches)) continue;
       const times = Array.from({ length: pattern.length }, (_, at) => shard.arrival(i, at));
-      if (exact) return times;
+      if (exact && hasScheduledStart) return times;
       remember(times);
     }
     return ambiguous ? null : originMatch;
@@ -68,18 +87,22 @@ export async function vehicleTimetable(
       if (scanned > MAX_SCAN_CHARS) return "stop";
       if (!buffer.startsWith(prefix, from)) return;
       const row = JSON.parse(buffer.slice(from, to)) as PatternTripRow;
-      if (row.t[0] !== start || row.t.length !== pattern.length) return;
+      if (row.t.length !== pattern.length || !plausible(row.t[0]!, row.t.at(-1)!)) return;
       const times = row.a ?? row.t;
       if (
         times.length !== pattern.length ||
-        !times.every((seconds) => Number.isInteger(seconds) && Math.abs(seconds - start) < 86_400)
+        !times.every((seconds) => Number.isInteger(seconds) && Math.abs(seconds - anchor) < 86_400)
       )
         return;
       if (row.j === trip.ref) {
-        result = times;
-        return "stop";
+        if (hasScheduledStart) {
+          result = times;
+          return "stop";
+        }
+        remember(times);
+      } else if (hasScheduledStart && trip.originMatches) {
+        remember(times);
       }
-      if (trip.originMatches) remember(times);
     },
     { key },
   );

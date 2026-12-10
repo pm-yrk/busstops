@@ -90,6 +90,10 @@ export function HomePage() {
                   Search for a place to see nearby stops and scheduled departures. Journey planning
                   is paused.
                 </>
+              ) : import.meta.env.VITE_JOURNEY_PLANNER_ENABLED === "direct" ? (
+                <>
+                  Plan a direct bus journey using published timetables and estimated walking times.
+                </>
               ) : (
                 <>
                   The journey planner compares boarding stops and shows a range for when you are

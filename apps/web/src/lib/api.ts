@@ -1,3 +1,4 @@
+import { DirectJourneyCallsSchema, type DirectJourneyCalls } from "@busstops/contracts";
 import {
   AnalyticsResponseSchema,
   CongestionResponseSchema,
@@ -376,6 +377,15 @@ export class ApiClient {
       `/v1/operators/${encodeURIComponent(id)}`,
       signal,
       OperatorDetailResponseSchema,
+    );
+  }
+
+  directJourneyCalls(atco: string, signal?: AbortSignal): Promise<DirectJourneyCalls> {
+    return this.request(
+      `/v1/direct-journeys/calls/${encodeURIComponent(atco)}`,
+      signal,
+      DirectJourneyCallsSchema,
+      { retries: 0, timeoutMs: 6500 },
     );
   }
 

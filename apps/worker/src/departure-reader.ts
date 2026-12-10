@@ -119,6 +119,7 @@ export class DepartureReader {
      */
     version: string,
     now: number = Date.now(),
+    maxScanChars?: number,
   ): Promise<DepartureReadResult> {
     const bucket = departureBucketFor(atcoCode);
     const rows: DepartureRow[] = [];
@@ -129,7 +130,7 @@ export class DepartureReader {
     for (const serviceDate of serviceDates) {
       const dataset = departureShardDataset(serviceDate, bucket);
       try {
-        const stopRows = await this.rowsForStop(dataset, version, atcoCode, now);
+        const stopRows = await this.rowsForStop(dataset, version, atcoCode, now, maxScanChars);
         if (stopRows === null) {
           shardsMissing += 1;
           continue;
@@ -164,6 +165,7 @@ export class DepartureReader {
     version: string,
     atcoCode: string,
     now: number,
+    maxScanChars?: number,
   ): Promise<DepartureRow[] | null> {
     const key = `${version}:${dataset}:${atcoCode}`;
     const cached = this.boards.get(key);
@@ -189,6 +191,7 @@ export class DepartureReader {
       const prefix = departureStopLinePrefix(atcoCode);
       let header: DepartureShardHeader | null = null;
       let line: string | null = null;
+      let scanned = 0;
 
       /*
        * `streamLines` rather than the filtered reader above it, because this read wants one line
@@ -199,6 +202,10 @@ export class DepartureReader {
       await streamLines(
         body,
         (buffer, start, end, index) => {
+          if (maxScanChars !== undefined) {
+            scanned += end - start + 1;
+            if (scanned > maxScanChars) return "stop";
+          }
           if (index === 0) {
             header = departureShardHeader(buffer.slice(start, end));
             return;
@@ -220,6 +227,9 @@ export class DepartureReader {
        * board, because a board that cannot read its timetable and says "nothing due" is the one
        * wrong answer this file exists to have stopped giving.
        */
+      if (maxScanChars !== undefined && scanned > maxScanChars) {
+        throw new Error("Departure shard exceeds the direct journey read budget");
+      }
       if (header === null) {
         throw new Error(`departure shard ${dataset} has no header line`);
       }
@@ -228,6 +238,9 @@ export class DepartureReader {
       /* A store that cannot stream: the same read it always was. */
       const raw = await this.store.get(objectKey);
       if (raw === null) return null;
+      if (maxScanChars !== undefined && raw.length > maxScanChars) {
+        throw new Error("Departure shard exceeds the direct journey read budget");
+      }
       rows = decodeDepartureShardForStop(raw, atcoCode) ?? [];
     }
 

@@ -55,3 +55,28 @@ it("reads the published binary timetable and uses the exact pattern, trip and or
     vehicleTimetable(bucket, "v1", { ...trip, ref: "missing-trip", originMatches: true }, pattern),
   ).resolves.toEqual([start, start + 500]);
 });
+
+it("uses a unique dated trip reference without an aimed origin time", async () => {
+  const pattern = { id: "pattern-A", firstStop: { lat: 53.8, lon: -1.55 }, length: 2 };
+  const start = Date.parse("2026-12-09T09:00:00Z") / 1000;
+  const trip = { ref: "trip-A", serviceDate: "2026-12-09", observedAtMs: (start + 200) * 1000 };
+  const correct = { p: pattern.id, j: trip.ref, t: [start, start + 500] };
+  const wrongPattern = { p: "another-pattern", j: trip.ref, t: [start, start + 900] };
+  const wrongTime = { p: pattern.id, j: trip.ref, t: [start + 7200, start + 8000] };
+  const makeBody = (rows: Parameters<typeof encodePatternTripShard>[0]) => ({
+    arrayBuffer: async () => Uint8Array.from(encodePatternTripShard(rows).bytes).buffer,
+    text: async () => "",
+  });
+  const bucket = {
+    get: vi.fn().mockResolvedValue(makeBody([wrongPattern, wrongTime, correct])),
+    list: vi.fn(),
+    put: vi.fn(),
+    delete: vi.fn(),
+  };
+  await expect(vehicleTimetable(bucket, "v1", trip, pattern)).resolves.toEqual(correct.t);
+  expect(bucket.get).toHaveBeenCalledTimes(1);
+
+  const ambiguous = { ...correct, t: [start, start + 700] };
+  bucket.get.mockResolvedValue(makeBody([correct, ambiguous]));
+  await expect(vehicleTimetable(bucket, "v1", trip, pattern)).resolves.toBeNull();
+});

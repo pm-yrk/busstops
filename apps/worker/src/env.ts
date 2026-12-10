@@ -109,6 +109,7 @@ export interface FeatureFlags {
   liveVehicles: boolean;
   congestionLayer: boolean;
   journeyPlanner: boolean;
+  directJourneyPlanner: boolean;
   proDemo: boolean;
 }
 
@@ -116,6 +117,7 @@ const DEFAULT_FLAGS: FeatureFlags = {
   liveVehicles: true,
   congestionLayer: true,
   journeyPlanner: true,
+  directJourneyPlanner: false,
   proDemo: true,
 };
 

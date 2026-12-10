@@ -13,6 +13,7 @@ import {
   ServiceBanner,
   StateLozenge,
 } from "../components/primitives.js";
+import { planDirectJourney } from "../lib/direct-journeys.js";
 import { apiClient, ApiError } from "../lib/api.js";
 import { formatLondonTime, minutesLabel } from "../lib/format.js";
 import { savedPlatform, suggestPlatform, walkingUrlFor } from "../lib/navigation-handoff.js";
@@ -58,6 +59,14 @@ export function JourneyPage() {
   );
 }
 
+const directMode = import.meta.env.VITE_JOURNEY_PLANNER_ENABLED === "direct";
+
+function requestPlan(from: NonNullable<Endpoint>, to: NonNullable<Endpoint>) {
+  return directMode
+    ? planDirectJourney(from, to)
+    : apiClient.journey({ lat: from.lat, lon: from.lon }, { lat: to.lat, lon: to.lon });
+}
+
 function JourneyPlanner() {
   const [searchParams] = useSearchParams();
   const [origin, setOrigin] = useState<Endpoint>(() => endpointFromParams(searchParams, "from"));
@@ -74,10 +83,7 @@ function JourneyPlanner() {
     setPlanning(true);
     setError(null);
     try {
-      const response = await apiClient.journey(
-        { lat: from.lat, lon: from.lon },
-        { lat: to.lat, lon: to.lon },
-      );
+      const response = await requestPlan(from, to);
       setPlan(response);
     } catch (caught) {
       setError(
@@ -157,10 +163,7 @@ function JourneyPlanner() {
 
     void (async () => {
       try {
-        const response = await apiClient.journey(
-          { lat: from.lat, lon: from.lon },
-          { lat: to.lat, lon: to.lon },
-        );
+        const response = await requestPlan(from, to);
         if (mounted.current) setPlan(response);
       } catch (caught) {
         if (mounted.current) {
@@ -208,8 +211,12 @@ function JourneyPlanner() {
       {plan ? <ServiceBanner meta={plan.meta} /> : null}
 
       <PixelVista
-        title="Plan a journey"
-        standfirst="We show when you are likely to arrive as a range, not a single time, because that is what the data actually supports."
+        title={directMode ? "Plan a direct bus journey" : "Plan a journey"}
+        standfirst={
+          directMode
+            ? "Find a direct bus using published timetables. Transfer journeys are currently unavailable."
+            : "Compare bus journeys and their estimated arrival ranges."
+        }
         vista="journey"
       />
 
@@ -280,7 +287,7 @@ function JourneyPlanner() {
         ) : (
           <EmptyState
             art="front"
-            title="No bus journey found"
+            title={directMode ? "No direct bus found" : "No bus journey found"}
             description={
               plan.data.unavailableReason ??
               "We could not find a bus journey between these points at this time."
@@ -327,10 +334,16 @@ function JourneyOptionCard({
     <li className="journey-option">
       <header>
         <div className="journey-option__head">
-          <StateLozenge tone="info">{rankingLabel}</StateLozenge>
+          <StateLozenge tone="info">{directMode ? "Direct option" : rankingLabel}</StateLozenge>
           <p className="journey-option__arrival">
-            Arrive between {clockLabel(option.arrivalLowSeconds, serviceDate)} and{" "}
-            {clockLabel(option.arrivalHighSeconds, serviceDate)}
+            {directMode ? (
+              `Estimated arrival ${clockLabel(option.arrivalSeconds, serviceDate)}`
+            ) : (
+              <>
+                Arrive between {clockLabel(option.arrivalLowSeconds, serviceDate)} and{" "}
+                {clockLabel(option.arrivalHighSeconds, serviceDate)}
+              </>
+            )}
           </p>
           <ConfidenceChip confidence={option.confidence} />
         </div>

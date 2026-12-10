@@ -347,12 +347,29 @@ export class ProService {
     }
   }
 
+  private async latestCollection(): Promise<ControlTowerResponse["latestCollection"]> {
+    if (!this.store) return null;
+    const manifest = await new ArtifactStore(this.store)
+      .readManifest("intelligence/observations")
+      .catch(() => null);
+    return manifest
+      ? {
+          publishedAt: manifest.publishedAt,
+          observations: manifest.recordCount,
+          partialCoverage: manifest.partialCoverage,
+        }
+      : null;
+  }
+
   async controlTower(
     scope: ProScope,
     sourceHealth: readonly SourceHealth[],
     now: Date,
   ): Promise<ControlTowerResponse> {
-    const live = await this.liveIntelligence();
+    const [live, latestCollection] = await Promise.all([
+      this.liveIntelligence(),
+      this.latestCollection(),
+    ]);
     const usingDemo = live === null;
     const incidents = usingDemo ? DEMO_INCIDENTS : live.incidents;
     const health = usingDemo
@@ -400,6 +417,7 @@ export class ProService {
     return {
       provenance: usingDemo ? demoProvenance() : liveProvenance(live.summary?.windowEnd ?? null),
       scope,
+      latestCollection: latestCollection ?? null,
       generatedAt: now.toISOString(),
       headline,
       sourceHealth: healthSummary,

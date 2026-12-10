@@ -600,6 +600,20 @@ export const JourneyPlanResponseSchema = apiEnvelope(
 );
 export type JourneyPlanResponse = z.infer<typeof JourneyPlanResponseSchema>;
 
+export const DirectJourneyCallsSchema = z.object({
+  calls: z.array(
+    z.object({
+      trip: z.string(),
+      pattern: z.string(),
+      route: z.string(),
+      destination: z.string(),
+      time: z.number().int(),
+    }),
+  ),
+  complete: z.boolean(),
+});
+export type DirectJourneyCalls = z.infer<typeof DirectJourneyCallsSchema>;
+
 export const SearchResultSchema = z.object({
   /*
    * `postcode` is a position somebody typed. It carries a coordinate and nothing else — no
@@ -607,6 +621,7 @@ export const SearchResultSchema = z.object({
    */
   kind: z.enum(["stop", "route", "operator", "area", "place", "postcode"]),
   id: z.string(),
+  atcoCode: z.string().optional(),
   title: z.string(),
   subtitle: z.string().optional(),
   coordinate: CoordinateSchema.optional(),

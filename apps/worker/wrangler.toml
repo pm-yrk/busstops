@@ -51,7 +51,7 @@ enabled = true
 GOVERNOR_MODE = "green"
 # The preview serves live markers. Journey planning stays paused after the CPU sample
 # recorded six journey terminations. The preview deploy checks real map responses.
-FEATURE_FLAGS_JSON = '{"liveVehicles":true,"journeyPlanner":false}'
+FEATURE_FLAGS_JSON = '{"liveVehicles":true,"journeyPlanner":false,"directJourneyPlanner":true}'
 PUBLIC_BASE_URL = "https://preview.busstops.pages.dev"
 
 [[env.preview.r2_buckets]]

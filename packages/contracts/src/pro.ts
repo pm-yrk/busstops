@@ -151,6 +151,14 @@ export const PriorityExceptionSchema = z.object({
 export type PriorityException = z.infer<typeof PriorityExceptionSchema>;
 
 export const ControlTowerResponseSchema = z.object({
+  latestCollection: z
+    .object({
+      publishedAt: IsoInstantSchema,
+      observations: z.number().int().nonnegative(),
+      partialCoverage: z.boolean(),
+    })
+    .nullable()
+    .optional(),
   provenance: ProProvenanceSchema,
   scope: ProScopeSchema,
   generatedAt: IsoInstantSchema,

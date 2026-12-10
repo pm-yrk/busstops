@@ -908,6 +908,7 @@ export type NearbySource = "map_projection" | "search_tiles";
  */
 export interface NearbyStop {
   id: string;
+  atcoCode?: string;
   title: string;
   subtitle?: string;
   coordinate: Coordinate;
@@ -4227,6 +4228,7 @@ export class NetworkReader {
         const stops = projected.stops
           .map((stop) => ({
             id: stop.id,
+            atcoCode: stop.atcoCode,
             title: stop.name,
             ...(stop.indicator === undefined ? {} : { subtitle: stop.indicator }),
             coordinate: stop.locationCoordinate,

@@ -50,6 +50,30 @@ export function ControlTowerPage() {
 
   return (
     <>
+      {tower.latestCollection && (
+        <section className="pro-section" aria-labelledby="latest-collection">
+          <PixelSectionHeading mark="chart" id="latest-collection">
+            Latest vehicle observations
+          </PixelSectionHeading>
+          <p>
+            {tower.latestCollection.observations.toLocaleString("en-GB")} positions from the latest
+            collection, published{" "}
+            <time dateTime={tower.latestCollection.publishedAt}>
+              {new Intl.DateTimeFormat("en-GB", {
+                timeZone: "Europe/London",
+                dateStyle: "medium",
+                timeStyle: "short",
+              }).format(new Date(tower.latestCollection.publishedAt))}
+            </time>{" "}
+            UK time.
+          </p>
+          <p className="pro-note">
+            A bus can report more than one position.{" "}
+            {tower.latestCollection.partialCoverage ? "Collection coverage was partial. " : ""}The
+            measured analytics below have their own date.
+          </p>
+        </section>
+      )}
       <DataModeBanner provenance={tower.provenance} />
       <IllustrativeBanner metrics={tower.headline} />
       <CoverageWarning message={tower.coverageWarning} />
