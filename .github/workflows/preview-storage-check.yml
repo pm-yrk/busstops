@@ -1,0 +1,37 @@
+name: Measure preview account storage
+
+on:
+  push:
+    branches: [claude/bus-stops-platform-build-f7qztb]
+    paths: [.github/workflows/preview-storage-check.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  storage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read Cloudflare R2 account storage
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          const auth = { Authorization: 'Bearer ' + process.env.CLOUDFLARE_API_TOKEN };
+          const url = 'https://api.cloudflare.com/client/v4/accounts/' + process.env.CLOUDFLARE_ACCOUNT_ID + '/r2/metrics';
+          const response = await fetch(url, { headers: auth, signal: AbortSignal.timeout(10000) });
+          const body = await response.json();
+          if (!response.ok || !body.success || !body.result) {
+            throw new Error('R2 account metrics unavailable (HTTP ' + response.status +
+              ', API codes ' + (body.errors ?? []).map(({ code }) => code).join(',') + ').');
+          }
+          for (const storageClass of ['standard', 'infrequentAccess']) {
+            const metrics = body.result[storageClass];
+            if (!metrics) continue;
+            const size = (state) => (state?.payloadSize ?? 0) + (state?.metadataSize ?? 0);
+            console.log(JSON.stringify({ storageClass, publishedBytes: size(metrics.published),
+              uploadedBytes: size(metrics.uploaded), publishedObjects: metrics.published?.objectCount ?? null }));
+          }
+          JS
