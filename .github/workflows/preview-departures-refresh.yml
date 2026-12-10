@@ -119,6 +119,8 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           DEPARTURES_ONLY: "true"
+          # The other cron slots recover a missed or failed run and skip after one success.
+          SKIP_REPEAT_SCHEDULED_REFRESH: ${{ github.event_name == 'schedule' }}
           # Past dates, and the copies no version serves. Preview only; see run-daily.ts.
           PRUNE_SERVICE_DATES: "true"
           # Headroom for the indexes the streamed build holds, not for file contents: the archive is
