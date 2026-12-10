@@ -26,7 +26,12 @@ import {
   publishSpilledJourneyTiles,
   type SpilledJourneyPublishResult,
 } from "./src/publish-spilled-journeys.js";
-import { encodeDepartureShardFromJsonl, type PatternTripRow } from "./src/departures-index.js";
+import {
+  DEPARTURE_BUCKETS,
+  DEPARTURES_PREFIX,
+  encodeDepartureShardFromJsonl,
+  type PatternTripRow,
+} from "./src/departures-index.js";
 import { encodePatternTripShard } from "./src/binary-trips.js";
 import { MAX_PUBLISH_BYTES, publishNetworkShards } from "./src/publish-shards.js";
 import { serviceDateHorizonFromEnv } from "./src/service-dates.js";
@@ -37,6 +42,7 @@ import { SHARDED } from "./src/shards.js";
 import { fetchStaticSources } from "./src/sources.js";
 
 const FINGERPRINT_DATASET = "network/fingerprints";
+const DEPARTURE_REFRESH_CHECKPOINT = "checkpoints/preview-departure-refresh.json";
 
 /**
  * What a publish achieved, in the two currencies it can run out of.
@@ -145,6 +151,27 @@ async function main(): Promise<number> {
 
   const store = storeResult.store;
   const artifacts = new ArtifactStore(store);
+  const horizon = serviceDateHorizonFromEnv(startedAt, process.env);
+  let checkpoint: string | null = null;
+  if (departuresOnly && process.env.SKIP_REPEAT_SCHEDULED_REFRESH === "true") {
+    const index = await artifacts.readManifest(SHARDED.index);
+    if (index) {
+      checkpoint = JSON.stringify({
+        day: startedAt.toISOString().slice(0, 10),
+        version: index.version,
+        dates: horizon.serviceDates,
+      });
+      const previous = await store.get(DEPARTURE_REFRESH_CHECKPOINT).catch(() => null);
+      if (previous === checkpoint) {
+        report.outcome = "already_refreshed_today";
+        report.refreshedVersion = index.version;
+        report.serviceDates = horizon.serviceDates;
+        console.log("The current timetable version has already completed today's refresh.");
+        writeReport(report);
+        return 0;
+      }
+    }
+  }
 
   // NaPTAN only. The timetable no longer comes from paging the dataset catalogue.
   const sources = await fetchStaticSources({
@@ -247,7 +274,6 @@ async function main(): Promise<number> {
    * horizon used to be today and tomorrow, which is why boards across England went blank on an
    * artifact's third day without anything having failed.
    */
-  const horizon = serviceDateHorizonFromEnv(startedAt, process.env);
   const serviceDates = horizon.serviceDates;
   report.horizon = { days: horizon.days, offsetDays: horizon.offsetDays, serviceDates };
   console.log(
@@ -671,6 +697,22 @@ async function main(): Promise<number> {
       return 1;
     }
     await prunePastServiceDates(store, artifacts, startedAt, report);
+
+    if (
+      checkpoint &&
+      (await artifacts.readManifest(SHARDED.index))?.version === version &&
+      serviceDates.every(
+        (date) =>
+          departureResult.tiles.filter((tile) => tile.startsWith(`${DEPARTURES_PREFIX}/${date}/`))
+            .length >= Math.floor(DEPARTURE_BUCKETS * 0.95),
+      ) &&
+      tripResult.tiles.length > 0 &&
+      tripResult.oversized.length === 0
+    ) {
+      await store
+        .put(DEPARTURE_REFRESH_CHECKPOINT, checkpoint)
+        .catch((error: unknown) => console.warn("Could not save the refresh checkpoint:", error));
+    }
 
     report.outcome = "departures_refreshed";
     console.log(
