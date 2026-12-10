@@ -2967,7 +2967,9 @@ router.get("/v1/direct-journeys/calls/:atco", async (_request, { env, params }) 
   const now = new Date();
   const start = Math.floor(now.getTime() / 120_000) * 120;
   const end = start + 3 * 3600;
-  const serviceDates = serviceDatesForBoard(now).slice(0, 2);
+  const serviceDates = serviceDatesForBoard(now);
+  // Share one scan budget across the relevant dates near midnight.
+  const scanCharsPerDate = Math.floor((2 * 1024 * 1024) / serviceDates.length);
   const calls = [];
   let complete = true;
   for (const serviceDate of serviceDates) {
@@ -2978,7 +2980,7 @@ router.get("/v1/direct-journeys/calls/:atco", async (_request, { env, params }) 
       end,
       index.version,
       now.getTime(),
-      1_000_000,
+      scanCharsPerDate,
     );
     if (read.failures.length || read.shardsMissing) complete = false;
     for (const row of read.rows) {
