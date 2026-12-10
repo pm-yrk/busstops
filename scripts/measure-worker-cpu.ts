@@ -443,6 +443,7 @@ function endpointOfUrl(url: string | undefined): string {
     return "map";
   }
   if (url.includes("/v1/journeys")) return "journey";
+  if (url.includes("/v1/direct-journeys/calls/")) return "direct-journey-calls";
   if (url.includes("/v1/stops/")) return "stop";
   if (url.includes("/v1/nearby")) return "nearby";
   if (url.includes("/v1/search")) return "search";
@@ -472,22 +473,26 @@ async function main(): Promise<number> {
    * the first route on that stop's board — with plain fetches that are deliberately *not*
    * recorded, so the discovery traffic is not in the measurement.
    */
-  const targets = new Map<string, { stopId: string | null; routeId: string | null }>();
-  for (const city of wanted("stop") || wanted("route") ? CITIES : []) {
-    const found: { stopId: string | null; routeId: string | null } = {
-      stopId: null,
-      routeId: null,
-    };
+  type Target = { stopId: string | null; routeId: string | null; atcoCode: string | null };
+  const targets = new Map<string, Target>();
+  const measureDirect = ENDPOINTS.includes("direct-journey-calls");
+  for (const city of wanted("stop") || wanted("route") || measureDirect ? CITIES : []) {
+    const found: Target = { stopId: null, routeId: null, atcoCode: null };
     try {
       const near = await fetch(
         `${WORKER}/v1/nearby?lat=${String(city.stop.lat)}&lon=${String(city.stop.lon)}&radius=800`,
         { signal: AbortSignal.timeout(30_000) },
       );
       const body = (await near.json()) as {
-        data?: { results?: Array<{ kind?: string; id?: string }> };
+        data?: { results?: Array<{ kind?: string; id?: string; atcoCode?: string }> };
       };
       for (const result of body.data?.results ?? []) {
         if (result.kind !== "stop" || typeof result.id !== "string") continue;
+        found.atcoCode ??= result.atcoCode ?? null;
+        if (!wanted("stop") && !wanted("route")) {
+          if (found.atcoCode) break;
+          continue;
+        }
         const board = await fetch(`${WORKER}/v1/stops/${encodeURIComponent(result.id)}`, {
           signal: AbortSignal.timeout(30_000),
         });
@@ -537,6 +542,13 @@ async function main(): Promise<number> {
       );
       await ask("search", city.name, `/v1/search?q=${city.search}`);
       const target = targets.get(city.name);
+      if (measureDirect && target?.atcoCode) {
+        await ask(
+          "direct-journey-calls",
+          city.name,
+          `/v1/direct-journeys/calls/${encodeURIComponent(target.atcoCode)}?sample=${Date.now()}`,
+        );
+      }
       if (target?.stopId) {
         await ask("stop", city.name, `/v1/stops/${encodeURIComponent(target.stopId)}`);
       }

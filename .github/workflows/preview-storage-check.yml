@@ -73,3 +73,84 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npx --no-install tsx pipelines/analytics-batch/run-retention.ts --dry-run
       - run: npx --no-install tsx pipelines/static-network/prove-horizon.ts
+
+  audit-traffic:
+    if: contains(github.event.head_commit.message, '[preview-traffic-audit]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - name: Read traffic counters with the existing token
+        run: |
+          node --input-type=module <<'JS'
+          const now = new Date();
+          const accountTag = process.env.CLOUDFLARE_ACCOUNT_ID;
+          const query = `
+            query Usage($accountTag: string!, $month: Time!, $today: Time!, $now: Time!) {
+              viewer { accounts(filter: { accountTag: $accountTag }) {
+                r2OperationsAdaptiveGroups(limit: 100, filter: {datetime_geq: $month, datetime_leq: $now}) {
+                  sum { requests }
+                  dimensions { actionType }
+                }
+                workersInvocationsAdaptive(limit: 100, filter: {datetime_geq: $today, datetime_leq: $now}) {
+                  sum { requests }
+                }
+              } }
+            }`;
+          const variables = { accountTag, now: now.toISOString(),
+            today: now.toISOString().slice(0, 10) + 'T00:00:00Z',
+            month: now.toISOString().slice(0, 7) + '-01T00:00:00Z' };
+          const res = await fetch('https://api.cloudflare.com/client/v4/graphql', {
+            method: 'POST', signal: AbortSignal.timeout(20000),
+            headers: { Authorization: 'Bearer ' + process.env.CLOUDFLARE_API_TOKEN,
+              'Content-Type': 'application/json' },
+            body: JSON.stringify({ query, variables }),
+          });
+          const body = await res.json();
+          const usage = body.data?.viewer?.accounts?.[0];
+          if (!usage) {
+            console.warn('Traffic counters unavailable to the deployment token (HTTP ' + res.status + ').');
+          } else {
+            console.log(JSON.stringify(usage));
+          }
+          JS
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Measure one timetable request in each probe city
+        run: >-
+          npx --no-install tsx scripts/measure-worker-cpu.ts
+          --worker https://busstops-api-preview.paulmurrin13.workers.dev
+          --rounds 1 --endpoints direct-journey-calls
+      - name: Check what the X84 feed actually provides
+        env:
+          BODS_API_KEY: ${{ secrets.BODS_API_KEY }}
+        run: |
+          node --import tsx --input-type=module <<'JS'
+          import { bodsDatafeedUrl, scanSiriVehicles } from './packages/adapters/src/index.ts';
+          const box = { west: -1.60, south: 53.79, east: -1.53, north: 53.84 };
+          try {
+            const response = await fetch(bodsDatafeedUrl(box, process.env.BODS_API_KEY), {
+              signal: AbortSignal.timeout(12000),
+            });
+            if (!response.ok) throw new Error('Unsuccessful feed response');
+            const xml = await response.text();
+            const options = { vehicleSalt: 'local-diagnostic', nowMs: Date.now(), within: box, detail: true };
+            const sample = scanSiriVehicles(xml, options).vehicles
+              .filter((vehicle) => vehicle.publishedLineName === 'X84').slice(0, 4)
+              .map((vehicle) => scanSiriVehicles(xml, { ...options, vehicleRef: vehicle.vehicleRef }).vehicles[0])
+              .filter(Boolean);
+            console.log(JSON.stringify({ vehicles: sample.length,
+              withDatedRef: sample.filter((v) => v.journeyRef && v.serviceDate).length,
+              withOriginTime: sample.filter((v) => v.originAimedAt).length,
+              withOriginStop: sample.filter((v) => v.originAtcoCode).length,
+              withExpectedCall: sample.filter((v) => v.calls?.some((c) => c.expectedAt)).length }));
+          } catch {
+            console.warn('The bounded X84 source check could not read the feed.');
+          }
+          JS
