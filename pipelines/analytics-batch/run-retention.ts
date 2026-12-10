@@ -15,19 +15,28 @@ import {
   ArtifactStore,
   r2StoreFromEnv,
   RETENTION_CLASSES,
+  R2_OPTIONAL_PUBLISH_LIMIT_BYTES,
   positiveNumberFromEnv,
 } from "@busstops/pipeline-core";
 import { rollUpBuckets, planPruning, type PruneCandidate } from "./src/rollup.js";
-import { takeInventory, projectStorage, type StorageClassInventory } from "./src/inventory.js";
+import {
+  takeInventory,
+  projectStorage,
+  type StorageClassInventory,
+  type StorageInventory,
+} from "./src/inventory.js";
 import type { SegmentIntervalBucket } from "./src/aggregates.js";
 import { INTELLIGENCE_DATASETS } from "./src/publish.js";
 
 const INVENTORY_DATASET = "intelligence/storage-inventory";
 const FIFTEEN_MINUTES = 900;
+const MAX_ROLLUP_BYTES = 8_000_000;
+type AccountInventory = StorageInventory & { scope?: "r2_account" };
 
 async function main(): Promise<number> {
   const now = new Date();
-  const report: Record<string, unknown> = { startedAt: now.toISOString() };
+  const dryRun = process.argv.includes("--dry-run");
+  const report: Record<string, unknown> = { startedAt: now.toISOString(), dryRun };
 
   const storeResult = r2StoreFromEnv(process.env);
   if (!storeResult.ok) {
@@ -41,10 +50,15 @@ async function main(): Promise<number> {
   const store = storeResult.store;
   const artifacts = new ArtifactStore(store);
 
-  // 1. Roll up before pruning.
-  const fine = await artifacts.readCurrent<SegmentIntervalBucket>(
-    INTELLIGENCE_DATASETS.segmentMetrics,
-  );
+  const accountBytes = await store.accountStorageBytes().catch((error: unknown) => {
+    console.warn("R2 account storage could not be measured:", error);
+    return null;
+  });
+
+  // 1. Roll up before pruning. Metrics or roll-up failures must let mandatory expiry run.
+  const fine = await artifacts
+    .readCurrent<SegmentIntervalBucket>(INTELLIGENCE_DATASETS.segmentMetrics)
+    .catch(() => ({ records: [] as SegmentIntervalBucket[] }));
   const rolled = rollUpBuckets(fine.records, FIFTEEN_MINUTES, now);
   report.rollUp = {
     source: fine.records.length,
@@ -53,25 +67,37 @@ async function main(): Promise<number> {
     notes: rolled.notes,
   };
 
-  if (rolled.buckets.length > 0) {
-    await artifacts.publish({
-      dataset: `${INTELLIGENCE_DATASETS.segmentMetrics}-15min`,
-      version: now.toISOString(),
-      records: rolled.buckets,
-      schemaVersion: "1.0.0",
-      sources: ["bods"],
-      /*
-       * Same reason as `intelligence/observations`: this count is how many road segments had
-       * traffic to measure, which is a fact about the evening rather than about the read.
-       *
-       * The default 25% guard exists to stop a half-read upstream replacing a good artifact. It
-       * cannot tell that apart from a quiet Wednesday night, and when it fires it throws out of
-       * the retention run — which is the run that also prunes, so a refused publish would stop the
-       * pruning that keeps this account inside its storage allowance. Found by audit after the
-       * 20:04 collection threw on exactly this, 57% down from the afternoon.
-       */
-      maximumShrinkFraction: 1,
-    });
+  if (
+    !dryRun &&
+    rolled.buckets.length > 0 &&
+    accountBytes !== null &&
+    accountBytes + MAX_ROLLUP_BYTES + 100_000 <= R2_OPTIONAL_PUBLISH_LIMIT_BYTES
+  ) {
+    const bytes = rolled.buckets.reduce(
+      (size, bucket) => size + Buffer.byteLength(JSON.stringify(bucket)) + 1,
+      0,
+    );
+    if (bytes <= MAX_ROLLUP_BYTES - 4096)
+      await artifacts
+        .publish({
+          dataset: `${INTELLIGENCE_DATASETS.segmentMetrics}-15min`,
+          version: now.toISOString(),
+          records: rolled.buckets,
+          schemaVersion: "1.0.0",
+          sources: ["bods"],
+          /*
+           * Same reason as `intelligence/observations`: this count is how many road segments had
+           * traffic to measure, which is a fact about the evening rather than about the read.
+           *
+           * The default 25% guard exists to stop a half-read upstream replacing a good artifact. It
+           * cannot tell that apart from a quiet Wednesday night, and when it fires it throws out of
+           * the retention run — which is the run that also prunes, so a refused publish would stop the
+           * pruning that keeps this account inside its storage allowance. Found by audit after the
+           * 20:04 collection threw on exactly this, 57% down from the afternoon.
+           */
+          maximumShrinkFraction: 1,
+        })
+        .catch((error: unknown) => console.warn("Roll-up publication failed:", error));
   }
 
   // 2. Prune, only what has been rolled up, plus everything with a mandatory expiry.
@@ -89,7 +115,8 @@ async function main(): Promise<number> {
     return 1;
   }
 
-  const objects = await store.listDetailed("data/");
+  // Keep the retention scan independent of the national timetable's object count.
+  const objects = await store.listDetailed("data/intelligence/");
   const candidates: PruneCandidate[] = objects.map((object) => ({
     key: object.key,
     retentionClassKey: retentionClassForKey(object.key),
@@ -103,12 +130,12 @@ async function main(): Promise<number> {
     heldForRollUp: plan.heldForRollUp.length,
     mandatoryDeletions: plan.mandatoryDeletions,
     bytesReclaimed: plan.bytesReclaimed,
-    notes: plan.notes,
+    notes: plan.notes.slice(0, 20),
   };
 
   let deleted = 0;
   const deletionFailures: string[] = [];
-  for (const candidate of plan.deletions) {
+  for (const candidate of dryRun ? [] : plan.deletions) {
     try {
       await store.delete(candidate.key);
       deleted += 1;
@@ -143,8 +170,20 @@ async function main(): Promise<number> {
   }
 
   const inventory = takeInventory([...byClass.values()], now);
-  const history = await artifacts.readCurrent<typeof inventory>(INVENTORY_DATASET);
-  const projection = projectStorage(inventory, {
+  if (accountBytes === null) {
+    report.outcome = deletionFailures.length > 0 ? "partial" : "inventory_unavailable";
+    writeReport(report);
+    return deletionFailures.length > 0 ? 1 : 0;
+  }
+  const accountInventory: AccountInventory = {
+    ...inventory,
+    // These are pre-prune account metrics. The class breakdown describes this job's own scope.
+    totalBytes: accountBytes,
+    totalObjects: 0,
+    scope: "r2_account",
+  };
+  const history = await artifacts.readCurrent<AccountInventory>(INVENTORY_DATASET);
+  const projection = projectStorage(accountInventory, {
     /*
      * A zero limit is not a limit, it is an instruction to delete everything.
      *
@@ -155,31 +194,40 @@ async function main(): Promise<number> {
      * the next at 12:40: the first saw them, the second reported `versionsAvailable: 0`. That is
      * why Pro never accumulated anything even on the days collection worked.
      */
-    limitBytes: positiveNumberFromEnv(process.env.R2_STORAGE_LIMIT_BYTES, 10 * 1024 * 1024 * 1024),
-    history: history.records,
+    limitBytes: positiveNumberFromEnv(process.env.R2_STORAGE_LIMIT_BYTES, 10_000_000_000),
+    history: history.records.filter((entry) => entry.scope === "r2_account"),
     daysRemainingInPeriod: daysRemainingInMonth(now),
   });
 
   report.inventory = {
-    totalBytes: inventory.totalBytes,
-    totalObjects: inventory.totalObjects,
+    accountBytes,
+    intelligenceBytes: inventory.totalBytes,
+    intelligenceObjects: inventory.totalObjects,
     unclassifiedKeys: inventory.unclassifiedKeys,
   };
   report.projection = projection;
 
-  await artifacts.publish({
-    dataset: INVENTORY_DATASET,
-    version: now.toISOString(),
-    // Keep a bounded history: enough to measure growth, not an archive in its own right.
-    records: [...history.records.slice(-29), inventory],
-    schemaVersion: "1.0.0",
-    sources: ["cloudflare_r2"],
-  });
+  if (!dryRun && accountBytes + MAX_ROLLUP_BYTES + 100_000 <= R2_OPTIONAL_PUBLISH_LIMIT_BYTES) {
+    await artifacts.publish({
+      dataset: INVENTORY_DATASET,
+      version: now.toISOString(),
+      // Keep a bounded history: enough to measure growth, not an archive in its own right.
+      records: [
+        ...history.records.filter((entry) => entry.scope === "r2_account").slice(-29),
+        accountInventory,
+      ],
+      schemaVersion: "1.0.0",
+      sources: ["cloudflare_r2"],
+      maximumShrinkFraction: 1,
+    });
+  }
 
   report.outcome = deletionFailures.length > 0 ? "partial" : "completed";
   console.log(
-    `Rolled up ${rolled.buckets.length} buckets, deleted ${deleted} objects, ` +
-      `${(inventory.totalBytes / 1_048_576).toFixed(1)}MB stored (${(projection.utilization * 100).toFixed(1)}% of limit, state ${projection.state}).`,
+    (dryRun
+      ? `Found ${plan.deletions.length} expired intelligence objects eligible for pruning, `
+      : `Prepared ${rolled.buckets.length} roll-up buckets, deleted ${deleted} objects, `) +
+      `${(accountBytes / 1e9).toFixed(2)} GB stored across R2 (${(projection.utilization * 100).toFixed(1)}% of limit, state ${projection.state}).`,
   );
   writeReport(report);
   return deletionFailures.length > 0 ? 1 : 0;
