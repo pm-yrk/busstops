@@ -33,8 +33,9 @@ jobs:
             const metrics = body.result[storageClass];
             if (!metrics) continue;
             const size = (state) => (state?.payloadSize ?? 0) + (state?.metadataSize ?? 0);
-            console.log(JSON.stringify({ storageClass, publishedBytes: size(metrics.published),
-              uploadedBytes: size(metrics.uploaded), publishedObjects: metrics.published?.objectCount ?? null }));
+            const result = { storageClass, publishedBytes: size(metrics.published),
+              uploadedBytes: size(metrics.uploaded), publishedObjects: metrics.published?.objectCount ?? null };
+            console.log('::notice title=R2 account storage::' + JSON.stringify(result));
           }
           JS
 
