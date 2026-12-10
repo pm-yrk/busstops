@@ -41,7 +41,8 @@ const SEGMENT_DATASET = "network/segments";
  */
 const PAUSE_BETWEEN_AREAS_MS = 5_000;
 const QUERY_TIMEOUT_MS = 75_000;
-const MAX_ROAD_BYTES = 32_000_000;
+// Six measured urban extracts used 32.93 MB of JSONL.
+const MAX_ROAD_BYTES = 40_000_000;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -156,12 +157,17 @@ async function main(): Promise<number> {
   }
 
   const artifacts = new ArtifactStore(storage.store);
+  const previous = await artifacts.readCurrent<PublishedRoadSegment>(SEGMENT_DATASET);
+  // A stale manifest can survive a missing data object. Its old count cannot protect coverage
+  // that is already unavailable. Keep the shrink check when the previous roads still exist.
+  report.previousReadableSegments = previous.records.length;
   await artifacts.publish({
     dataset: SEGMENT_DATASET,
     version: startedAt.toISOString(),
     records,
     schemaVersion: "1.0.0",
     sources: ["osm"],
+    ...(previous.records.length === 0 ? { maximumShrinkFraction: 1 } : {}),
     // True whenever an area could not be read, and true in general: this is six urban areas.
     partialCoverage: true,
     notes: `${describeCoverage(covered)} ${OSM_ATTRIBUTION}.${failed.length > 0 ? ` Not extracted this run: ${failed.join(", ")}.` : ""}`,
