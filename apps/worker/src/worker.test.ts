@@ -1693,14 +1693,18 @@ describe("GET /v1/vehicles/:ref", () => {
     }
 
     /** A SIRI VM document with one bus, at a coordinate of our choosing. */
-    function siriAt(coordinate: { lat: number; lon: number }, bearing: number): string {
+    function siriAt(
+      coordinate: { lat: number; lon: number },
+      bearing: number,
+      line = "72",
+    ): string {
       return `<?xml version="1.0" encoding="UTF-8"?>
 <Siri xmlns="http://www.siri.org.uk/siri" version="2.0"><ServiceDelivery>
 <ResponseTimestamp>2026-09-02T08:00:00+00:00</ResponseTimestamp>
 <VehicleMonitoringDelivery><VehicleActivity>
 <RecordedAtTime>2026-09-02T08:00:00+00:00</RecordedAtTime>
 <MonitoredVehicleJourney>
-<LineRef>72</LineRef><DirectionRef>outbound</DirectionRef>
+<LineRef>${line}</LineRef><DirectionRef>outbound</DirectionRef>
 <DestinationName>Bradford Interchange</DestinationName>
 <VehicleLocation><Longitude>${coordinate.lon}</Longitude><Latitude>${coordinate.lat}</Latitude></VehicleLocation>
 <Bearing>${bearing}</Bearing>
@@ -1709,7 +1713,11 @@ describe("GET /v1/vehicles/:ref", () => {
 </VehicleActivity></VehicleMonitoringDelivery></ServiceDelivery></Siri>`;
     }
 
-    async function askAboutTheBus(coordinate: { lat: number; lon: number }, bearing: number) {
+    async function askAboutTheBus(
+      coordinate: { lat: number; lon: number },
+      bearing: number,
+      line?: string,
+    ) {
       const store = await publishedStore();
       const env = makeEnv(store);
       resetWorkerState();
@@ -1717,7 +1725,9 @@ describe("GET /v1/vehicles/:ref", () => {
         env,
         () => new Date("2026-09-02T08:00:05Z"),
         (async () =>
-          new Response(siriAt(coordinate, bearing), { status: 200 })) as unknown as typeof fetch,
+          new Response(siriAt(coordinate, bearing, line), {
+            status: 200,
+          })) as unknown as typeof fetch,
       );
 
       const bbox = "-1.7,53.7,-1.4,53.9";
@@ -1737,6 +1747,16 @@ describe("GET /v1/vehicles/:ref", () => {
       expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
       return parsed.data!.data;
     }
+
+    it("keeps the reported line and withholds stops when only another line matches", async () => {
+      const { shape } = patternUnderTest();
+      const position = shape[0]!;
+      const data = await askAboutTheBus(position, 225, "X999");
+      expect(data.routePublicName).toBe("X999");
+      expect(data.routeId).toBeNull();
+      expect(data.nextStops).toEqual([]);
+      expect(data.nextStopsState).toBe("unmatched");
+    });
 
     /*
      * Which objects one bus tap opens.

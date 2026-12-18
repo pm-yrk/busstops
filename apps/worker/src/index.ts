@@ -2089,18 +2089,51 @@ router.get("/v1/vehicles/:ref", async (_request, { env, params, url }) => {
         network!.patternsInBoundingBox(matchBox, Date.now(), vehicleLedger, false, true),
       )
     : [];
-  const match = geometries.length > 0 ? matchObservation(observation, geometries) : null;
-  const pattern = match?.best
-    ? geometries.find((geometry) => geometry.pattern.id === match.best!.patternId)?.pattern
-    : undefined;
-  const service =
-    pattern && network
+  let match = geometries.length > 0 ? matchObservation(observation, geometries) : null;
+  let matchedGeometry = geometries.find(({ pattern }) => pattern.id === match?.best?.patternId);
+  let service =
+    matchedGeometry && network
       ? (
           await vehicleLedger.stage("service", () =>
-            network!.servicesByIds(new Set([pattern.serviceRouteId]), vehicleLedger),
+            network!.servicesByIds(
+              new Set([matchedGeometry!.pattern.serviceRouteId]),
+              vehicleLedger,
+            ),
           )
-        ).get(pattern.serviceRouteId)
+        ).get(matchedGeometry.pattern.serviceRouteId)
       : undefined;
+  const reportedLine = context.publishedLineName && routeBadgeName(context.publishedLineName);
+  const agreesWithFeed = (candidate: ServiceRoute | undefined) =>
+    candidate && routeBadgeName(candidate.publicName).toUpperCase() === reportedLine?.toUpperCase();
+
+  if (reportedLine && matchedGeometry && !agreesWithFeed(service)) {
+    const alternatives: typeof geometries = [];
+    if (network && vehicleLedger.withinBudget && service) {
+      // Only check the nearest alternatives after a confirmed line conflict.
+      const candidateIds = new Set(match?.candidates.slice(1, 4).map(({ patternId }) => patternId));
+      const candidates = geometries.filter(
+        ({ pattern }) => candidateIds.has(pattern.id) && pattern.serviceRouteId !== service?.id,
+      );
+      const services = await vehicleLedger.stage("service-alternatives", () =>
+        network!.servicesByIds(
+          new Set(candidates.map(({ pattern }) => pattern.serviceRouteId)),
+          vehicleLedger,
+        ),
+      );
+      for (const candidate of candidates) {
+        if (agreesWithFeed(services.get(candidate.pattern.serviceRouteId)))
+          alternatives.push(candidate);
+      }
+      match = alternatives.length ? matchObservation(observation, alternatives) : null;
+      matchedGeometry = alternatives.find(({ pattern }) => pattern.id === match?.best?.patternId);
+      service = matchedGeometry ? services.get(matchedGeometry.pattern.serviceRouteId) : undefined;
+    } else {
+      match = null;
+      matchedGeometry = undefined;
+      service = undefined;
+    }
+  }
+  const pattern = matchedGeometry?.pattern;
 
   const vehicle = {
     id: observation.id,
@@ -2144,9 +2177,6 @@ router.get("/v1/vehicles/:ref", async (_request, { env, params, url }) => {
    * `stopsAheadWindow` is that join, plus the honest states for when it cannot be done, and the
    * window is bounded so the number of stops resolved does not grow with the length of the route.
    */
-  const matchedGeometry = match?.best
-    ? geometries.find((geometry) => geometry.pattern.id === match.best!.patternId)
-    : undefined;
   const confidentlyMatched = Boolean(
     pattern && match?.best && match.confidence.level !== "low" && matchedGeometry,
   );
@@ -2307,7 +2337,7 @@ router.get("/v1/vehicles/:ref", async (_request, { env, params, url }) => {
           )
         ).get(service.operatorId) ?? null)
       : null;
-  const vehicleRouteName = service?.publicName ?? context?.publishedLineName ?? null;
+  const vehicleRouteName = reportedLine || service?.publicName || null;
   /*
    * Optional, and declined when the request has already spent what it is allowed.
    *
@@ -2352,11 +2382,7 @@ router.get("/v1/vehicles/:ref", async (_request, { env, params, url }) => {
         vehicle: { ...vehicle, nextStopId },
         operator,
         disruptions: vehicleDisruptions,
-        routePublicName: service
-          ? routeBadgeName(service.publicName)
-          : context?.publishedLineName
-            ? routeBadgeName(context.publishedLineName)
-            : null,
+        routePublicName: reportedLine || (service ? routeBadgeName(service.publicName) : null),
         /*
          * Only from a match, never from the name.
          *
