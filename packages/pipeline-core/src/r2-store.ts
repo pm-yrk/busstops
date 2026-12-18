@@ -15,6 +15,7 @@ export interface R2StoreConfig {
   fetchImpl?: typeof fetch;
   /** Requests are bounded so a hung call cannot consume the job's runtime budget. */
   timeoutMs?: number;
+  enforceAccountWriteBudget?: boolean;
   /** How many times to wait out a 429 or a 5xx before giving up on a request. */
   maxRateLimitRetries?: number;
   sleep?: (ms: number) => Promise<void>;
@@ -58,6 +59,8 @@ export class R2ObjectStore implements ObjectStore {
   private writeBudget:
     | { remainingBytes: number; remainingPuts?: number; accountedSizes: Map<string, number> }
     | undefined;
+
+  private defaultBudgetCheck?: Promise<void>;
 
   constructor(private readonly config: R2StoreConfig) {
     this.fetchImpl = config.fetchImpl ?? fetch;
@@ -196,6 +199,23 @@ export class R2ObjectStore implements ObjectStore {
     return new Uint8Array(await response.arrayBuffer());
   }
 
+  private async ensureWriteBudget(): Promise<void> {
+    if (!this.config.enforceAccountWriteBudget || this.writeBudget) return;
+    this.defaultBudgetCheck ??= (async () => {
+      const [storageBytes, classARequests] = await Promise.all([
+        this.accountStorageBytes(),
+        this.recentClassARequests(),
+      ]);
+      const remainingBytes = R2_TIMETABLE_PUBLISH_LIMIT_BYTES - storageBytes;
+      const remainingPuts = R2_TIMETABLE_CLASS_A_SOFT_LIMIT - classARequests;
+      if (remainingBytes <= 0 || remainingPuts <= 0) {
+        throw new Error("R2 account is above the publisher's storage or Class A safety threshold");
+      }
+      this.limitWriteGrowth(remainingBytes, [], remainingPuts);
+    })();
+    await this.defaultBudgetCheck;
+  }
+
   limitWriteGrowth(
     remainingBytes: number,
     existing: readonly StoredObject[],
@@ -228,6 +248,7 @@ export class R2ObjectStore implements ObjectStore {
   }
 
   async putBytes(key: string, value: Uint8Array): Promise<void> {
+    await this.ensureWriteBudget();
     this.reserveWrite(key, value.byteLength);
     const response = await this.request(this.objectUrl(key), {
       method: "PUT",
@@ -242,6 +263,7 @@ export class R2ObjectStore implements ObjectStore {
   }
 
   async put(key: string, value: string): Promise<void> {
+    await this.ensureWriteBudget();
     if (this.writeBudget) this.reserveWrite(key, Buffer.byteLength(value));
     const response = await this.request(this.objectUrl(key), {
       method: "PUT",
@@ -429,6 +451,7 @@ export function r2StoreFromEnv(
   return {
     ok: true,
     store: new R2ObjectStore({
+      enforceAccountWriteBudget: true,
       accountId: env.CLOUDFLARE_ACCOUNT_ID!,
       apiToken: env.CLOUDFLARE_API_TOKEN!,
       bucket: env.R2_BUCKET_ARTIFACTS!,

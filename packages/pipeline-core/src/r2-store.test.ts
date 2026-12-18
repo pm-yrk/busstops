@@ -316,3 +316,29 @@ it("counts Class A operations across the account and bounds attempts including r
   await expect(store.put("stop", "data")).rejects.toThrow("operation budget exhausted");
   expect(calls).toEqual(["POST", "PUT"]);
 });
+
+it("blocks concurrent publisher writes when account storage is already over budget", async () => {
+  const calls: string[] = [];
+  const store = new R2ObjectStore({
+    accountId: "acct",
+    bucket: "bucket",
+    apiToken: "token",
+    enforceAccountWriteBudget: true,
+    fetchImpl: async (url, init) => {
+      calls.push(init?.method ?? "GET");
+      return String(url).endsWith("/graphql")
+        ? Response.json({ data: { viewer: { accounts: [{ r2OperationsAdaptiveGroups: [] }] } } })
+        : Response.json({
+            success: true,
+            result: {
+              standard: {
+                published: { payloadSize: 9_100_000_000, metadataSize: 0 },
+              },
+            },
+          });
+    },
+  });
+  const result = await Promise.allSettled([store.put("a", "sample"), store.put("b", "sample")]);
+  expect(result.map(({ status }) => status)).toEqual(["rejected", "rejected"]);
+  expect(calls).toEqual(["GET", "POST"]);
+});
