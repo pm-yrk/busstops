@@ -262,3 +262,83 @@ it("measures R2 storage across classes and includes pending uploads", async () =
     expect.objectContaining({ method: "GET" }),
   );
 });
+
+it("counts replacement growth and reserves concurrent new uploads before sending them", async () => {
+  const { store, attempts } = storeWith([200]);
+  store.limitWriteGrowth(515, [
+    { key: "existing", sizeBytes: 3, uploadedAt: "2026-12-10T00:00:00Z" },
+  ]);
+  await store.put("existing", "abc");
+  await store.putBytes("existing", new Uint8Array(4));
+
+  const writes = await Promise.allSettled([
+    store.put("new", "é"),
+    store.putBytes("other", new Uint8Array(1)),
+  ]);
+  expect(writes.map(({ status }) => status)).toEqual(["fulfilled", "rejected"]);
+  expect(writes[1]).toMatchObject({
+    reason: expect.objectContaining({ message: expect.stringContaining("budget exhausted") }),
+  });
+  expect(attempts).toEqual(["PUT", "PUT", "PUT"]);
+});
+
+it("counts Class A operations across the account and bounds attempts including retries", async () => {
+  const calls: string[] = [];
+  const metrics = {
+    data: {
+      viewer: {
+        accounts: [
+          {
+            r2OperationsAdaptiveGroups: [
+              { dimensions: { actionType: "PutObject" }, sum: { requests: 45 } },
+              { dimensions: { actionType: "ListObjects" }, sum: { requests: 5 } },
+              { dimensions: { actionType: "GetObject" }, sum: { requests: 90 } },
+            ],
+          },
+        ],
+      },
+    },
+  };
+  const store = new R2ObjectStore({
+    accountId: "acct",
+    bucket: "bucket",
+    apiToken: "token",
+    sleep: async () => undefined,
+    fetchImpl: async (_, init) => {
+      calls.push(init?.method ?? "GET");
+      return init?.method === "POST"
+        ? Response.json(metrics)
+        : new Response("retry", { status: 503 });
+    },
+  });
+  expect(await store.recentClassARequests()).toBe(50);
+  store.limitWriteGrowth(1_000, [], 1);
+  await expect(store.put("stop", "data")).rejects.toThrow("operation budget exhausted");
+  expect(calls).toEqual(["POST", "PUT"]);
+});
+
+it("blocks concurrent publisher writes when account storage is already over budget", async () => {
+  const calls: string[] = [];
+  const store = new R2ObjectStore({
+    accountId: "acct",
+    bucket: "bucket",
+    apiToken: "token",
+    enforceAccountWriteBudget: true,
+    fetchImpl: async (url, init) => {
+      calls.push(init?.method ?? "GET");
+      return String(url).endsWith("/graphql")
+        ? Response.json({ data: { viewer: { accounts: [{ r2OperationsAdaptiveGroups: [] }] } } })
+        : Response.json({
+            success: true,
+            result: {
+              standard: {
+                published: { payloadSize: 9_100_000_000, metadataSize: 0 },
+              },
+            },
+          });
+    },
+  });
+  const result = await Promise.allSettled([store.put("a", "sample"), store.put("b", "sample")]);
+  expect(result.map(({ status }) => status)).toEqual(["rejected", "rejected"]);
+  expect(calls).toEqual(["GET", "POST"]);
+});

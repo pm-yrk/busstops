@@ -15,6 +15,7 @@ export interface R2StoreConfig {
   fetchImpl?: typeof fetch;
   /** Requests are bounded so a hung call cannot consume the job's runtime budget. */
   timeoutMs?: number;
+  enforceAccountWriteBudget?: boolean;
   /** How many times to wait out a 429 or a 5xx before giving up on a request. */
   maxRateLimitRetries?: number;
   sleep?: (ms: number) => Promise<void>;
@@ -26,12 +27,40 @@ const MAX_LIST_PAGES = 100;
 
 /** Leave headroom for concurrent publishes and the delay in Cloudflare's storage metrics. */
 export const R2_OPTIONAL_PUBLISH_LIMIT_BYTES = 9_500_000_000;
+export const R2_TIMETABLE_PUBLISH_LIMIT_BYTES = 9_000_000_000;
+export const R2_TIMETABLE_CLASS_A_SOFT_LIMIT = 700_000;
+const CLASS_A_ACTIONS = new Set([
+  "ListBuckets",
+  "PutBucket",
+  "ListObjects",
+  "PutObject",
+  "CopyObject",
+  "CompleteMultipartUpload",
+  "CreateMultipartUpload",
+  "LifecycleStorageTierTransition",
+  "ListMultipartUploads",
+  "UploadPart",
+  "UploadPartCopy",
+  "ListParts",
+  "PutBucketEncryption",
+  "PutBucketCors",
+  "PutBucketLifecycleConfiguration",
+]);
+const NEW_OBJECT_METADATA_RESERVE_BYTES = 512;
+
+class R2PutBudgetExceeded extends Error {}
 
 export class R2ObjectStore implements ObjectStore {
   private readonly fetchImpl: typeof fetch;
   private readonly timeoutMs: number;
   private readonly maxRateLimitRetries: number;
   private readonly sleep: (ms: number) => Promise<void>;
+
+  private writeBudget:
+    | { remainingBytes: number; remainingPuts?: number; accountedSizes: Map<string, number> }
+    | undefined;
+
+  private defaultBudgetCheck?: Promise<void>;
 
   constructor(private readonly config: R2StoreConfig) {
     this.fetchImpl = config.fetchImpl ?? fetch;
@@ -62,6 +91,12 @@ export class R2ObjectStore implements ObjectStore {
       const timer = setTimeout(() => controller.abort(), this.timeoutMs);
       let response: Response;
       try {
+        if (init.method === "PUT" && this.writeBudget?.remainingPuts !== undefined) {
+          if (this.writeBudget.remainingPuts <= 0) {
+            throw new R2PutBudgetExceeded("R2 operation budget exhausted before upload");
+          }
+          this.writeBudget.remainingPuts -= 1;
+        }
         response = await this.fetchImpl(url, {
           ...init,
           signal: controller.signal,
@@ -71,6 +106,7 @@ export class R2ObjectStore implements ObjectStore {
           },
         });
       } catch (error) {
+        if (error instanceof R2PutBudgetExceeded) throw error;
         /*
          * A request that times out or drops throws rather than answering, so it went past the
          * status handling below entirely and was final on the first attempt — while a 503 was
@@ -163,7 +199,57 @@ export class R2ObjectStore implements ObjectStore {
     return new Uint8Array(await response.arrayBuffer());
   }
 
+  private async ensureWriteBudget(): Promise<void> {
+    if (!this.config.enforceAccountWriteBudget || this.writeBudget) return;
+    this.defaultBudgetCheck ??= (async () => {
+      const [storageBytes, classARequests] = await Promise.all([
+        this.accountStorageBytes(),
+        this.recentClassARequests(),
+      ]);
+      const remainingBytes = R2_TIMETABLE_PUBLISH_LIMIT_BYTES - storageBytes;
+      const remainingPuts = R2_TIMETABLE_CLASS_A_SOFT_LIMIT - classARequests;
+      if (remainingBytes <= 0 || remainingPuts <= 0) {
+        throw new Error("R2 account is above the publisher's storage or Class A safety threshold");
+      }
+      this.limitWriteGrowth(remainingBytes, [], remainingPuts);
+    })();
+    await this.defaultBudgetCheck;
+  }
+
+  limitWriteGrowth(
+    remainingBytes: number,
+    existing: readonly StoredObject[],
+    remainingPuts?: number,
+  ): void {
+    if (!Number.isSafeInteger(remainingBytes) || remainingBytes < 0 || this.writeBudget) {
+      throw new Error("Cannot initialise the R2 write budget");
+    }
+    this.writeBudget = {
+      remainingBytes,
+      ...(remainingPuts === undefined ? {} : { remainingPuts }),
+      accountedSizes: new Map(existing.map(({ key, sizeBytes }) => [key, sizeBytes])),
+    };
+  }
+
+  private reserveWrite(key: string, sizeBytes: number): void {
+    const budget = this.writeBudget;
+    if (!budget) return;
+    const existing = budget.accountedSizes.get(key);
+    const growth =
+      existing === undefined
+        ? sizeBytes + NEW_OBJECT_METADATA_RESERVE_BYTES
+        : Math.max(0, sizeBytes - existing);
+    if (growth > budget.remainingBytes) {
+      throw new Error(`R2 write budget exhausted before uploading ${key}`);
+    }
+    // Reserve synchronously before the request. Failed uploads may have reached R2.
+    budget.remainingBytes -= growth;
+    budget.accountedSizes.set(key, sizeBytes);
+  }
+
   async putBytes(key: string, value: Uint8Array): Promise<void> {
+    await this.ensureWriteBudget();
+    this.reserveWrite(key, value.byteLength);
     const response = await this.request(this.objectUrl(key), {
       method: "PUT",
       /* A copy of the view's own bytes: a `Uint8Array` over a larger buffer would otherwise be
@@ -177,6 +263,8 @@ export class R2ObjectStore implements ObjectStore {
   }
 
   async put(key: string, value: string): Promise<void> {
+    await this.ensureWriteBudget();
+    if (this.writeBudget) this.reserveWrite(key, Buffer.byteLength(value));
     const response = await this.request(this.objectUrl(key), {
       method: "PUT",
       body: value,
@@ -216,6 +304,65 @@ export class R2ObjectStore implements ObjectStore {
       throw new Error("R2 account metrics reported invalid storage sizes");
     }
     return sizes.reduce((total, size) => total + size, 0);
+  }
+
+  /** Use a trailing 31 days so a change of billing date cannot reset our allowance early. */
+  async recentClassARequests(now: Date = new Date()): Promise<number> {
+    const start = new Date(now.getTime() - 31 * 86_400_000);
+    const query = `
+      query R2Usage($account: string!, $start: Time!, $end: Time!) {
+        viewer { accounts(filter: { accountTag: $account }) {
+          r2OperationsAdaptiveGroups(limit: 100, filter: {datetime_geq: $start, datetime_leq: $end}) {
+            sum { requests }
+            dimensions { actionType }
+          }
+        } }
+      }`;
+    const response = await this.request("https://api.cloudflare.com/client/v4/graphql", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        query,
+        variables: {
+          account: this.config.accountId,
+          start: start.toISOString(),
+          end: now.toISOString(),
+        },
+      }),
+    });
+    if (!response.ok) throw new Error(`R2 operation metrics failed: ${response.status}`);
+    const body = (await response.json()) as {
+      errors?: unknown[];
+      data?: {
+        viewer?: {
+          accounts?: Array<{
+            r2OperationsAdaptiveGroups?: Array<{
+              dimensions?: { actionType?: string };
+              sum?: { requests?: number };
+            }>;
+          }>;
+        };
+      };
+    };
+    const rows = body.data?.viewer?.accounts?.[0]?.r2OperationsAdaptiveGroups;
+    if (body.errors?.length || !Array.isArray(rows) || rows.length >= 100) {
+      throw new Error("R2 account operation metrics are unavailable or incomplete");
+    }
+    let requests = 0;
+    for (const row of rows) {
+      const count = row.sum?.requests;
+      const action = row.dimensions?.actionType;
+      if (
+        typeof action !== "string" ||
+        typeof count !== "number" ||
+        !Number.isFinite(count) ||
+        count < 0
+      ) {
+        throw new Error("R2 account operation metrics are invalid");
+      }
+      if (CLASS_A_ACTIONS.has(action)) requests += Math.ceil(count);
+    }
+    return requests;
   }
 
   async list(prefix: string): Promise<string[]> {
@@ -304,6 +451,7 @@ export function r2StoreFromEnv(
   return {
     ok: true,
     store: new R2ObjectStore({
+      enforceAccountWriteBudget: true,
       accountId: env.CLOUDFLARE_ACCOUNT_ID!,
       apiToken: env.CLOUDFLARE_API_TOKEN!,
       bucket: env.R2_BUCKET_ARTIFACTS!,
