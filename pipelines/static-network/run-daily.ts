@@ -12,6 +12,7 @@ import {
   annotateReport,
   r2StoreFromEnv,
   R2_TIMETABLE_PUBLISH_LIMIT_BYTES,
+  R2_TIMETABLE_CLASS_A_SOFT_LIMIT,
   versionInObjectKey,
   type ObjectStore,
 } from "@busstops/pipeline-core";
@@ -180,7 +181,11 @@ async function main(): Promise<number> {
   }
 
   if (departuresOnly) {
-    const accountBytes = await store.accountStorageBytes();
+    const [accountBytes, classARequests] = await Promise.all([
+      store.accountStorageBytes(),
+      store.recentClassARequests(startedAt),
+    ]);
+    const availablePuts = R2_TIMETABLE_CLASS_A_SOFT_LIMIT - classARequests;
     const availableBytes = R2_TIMETABLE_PUBLISH_LIMIT_BYTES - accountBytes;
     const manifest = await artifacts.readManifest(SHARDED.index);
     const inventory =
@@ -208,6 +213,15 @@ async function main(): Promise<number> {
     // A published date has historically taken about 1.27 GB. Leave room for larger source days.
     const reservedBytes = datesToPublish.length * 1_500_000_000;
     report.storageBudget = { accountBytes, availableBytes, reservedBytes, datesToPublish };
+    report.operationBudget = { classARequests, availablePuts };
+    if (availablePuts < 25_000) {
+      report.outcome = "operations_budget";
+      console.error(
+        "Timetable refresh stopped because R2 Class A usage is approaching the free allowance.",
+      );
+      writeReport(report);
+      return 1;
+    }
     if (availableBytes <= 0 || reservedBytes > availableBytes) {
       report.outcome = "storage_budget";
       console.error(
@@ -216,7 +230,7 @@ async function main(): Promise<number> {
       writeReport(report);
       return 1;
     }
-    store.limitWriteGrowth(availableBytes, inventory);
+    store.limitWriteGrowth(availableBytes, inventory, availablePuts);
   }
 
   // NaPTAN only. The timetable no longer comes from paging the dataset catalogue.
@@ -1003,6 +1017,7 @@ function writeReport(report: Record<string, unknown>): void {
     serviceNames: report.serviceNames,
     prunedServiceDates: report.prunedServiceDates,
     storageBudget: report.storageBudget,
+    operationBudget: report.operationBudget,
     publishedDatasets: Array.isArray(report.published) ? report.published.length : undefined,
     failed: report.failed,
     departureShards: report.departureShards,

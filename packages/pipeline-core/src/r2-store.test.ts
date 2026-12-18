@@ -281,3 +281,38 @@ it("counts replacement growth and reserves concurrent new uploads before sending
   });
   expect(attempts).toEqual(["PUT", "PUT", "PUT"]);
 });
+
+it("counts Class A operations across the account and bounds attempts including retries", async () => {
+  const calls: string[] = [];
+  const metrics = {
+    data: {
+      viewer: {
+        accounts: [
+          {
+            r2OperationsAdaptiveGroups: [
+              { dimensions: { actionType: "PutObject" }, sum: { requests: 45 } },
+              { dimensions: { actionType: "ListObjects" }, sum: { requests: 5 } },
+              { dimensions: { actionType: "GetObject" }, sum: { requests: 90 } },
+            ],
+          },
+        ],
+      },
+    },
+  };
+  const store = new R2ObjectStore({
+    accountId: "acct",
+    bucket: "bucket",
+    apiToken: "token",
+    sleep: async () => undefined,
+    fetchImpl: async (_, init) => {
+      calls.push(init?.method ?? "GET");
+      return init?.method === "POST"
+        ? Response.json(metrics)
+        : new Response("retry", { status: 503 });
+    },
+  });
+  expect(await store.recentClassARequests()).toBe(50);
+  store.limitWriteGrowth(1_000, [], 1);
+  await expect(store.put("stop", "data")).rejects.toThrow("operation budget exhausted");
+  expect(calls).toEqual(["POST", "PUT"]);
+});
