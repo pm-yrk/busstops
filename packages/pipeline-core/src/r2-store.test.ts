@@ -262,3 +262,22 @@ it("measures R2 storage across classes and includes pending uploads", async () =
     expect.objectContaining({ method: "GET" }),
   );
 });
+
+it("counts replacement growth and reserves concurrent new uploads before sending them", async () => {
+  const { store, attempts } = storeWith([200]);
+  store.limitWriteGrowth(515, [
+    { key: "existing", sizeBytes: 3, uploadedAt: "2026-12-10T00:00:00Z" },
+  ]);
+  await store.put("existing", "abc");
+  await store.putBytes("existing", new Uint8Array(4));
+
+  const writes = await Promise.allSettled([
+    store.put("new", "é"),
+    store.putBytes("other", new Uint8Array(1)),
+  ]);
+  expect(writes.map(({ status }) => status)).toEqual(["fulfilled", "rejected"]);
+  expect(writes[1]).toMatchObject({
+    reason: expect.objectContaining({ message: expect.stringContaining("budget exhausted") }),
+  });
+  expect(attempts).toEqual(["PUT", "PUT", "PUT"]);
+});

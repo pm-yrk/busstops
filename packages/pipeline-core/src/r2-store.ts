@@ -26,12 +26,16 @@ const MAX_LIST_PAGES = 100;
 
 /** Leave headroom for concurrent publishes and the delay in Cloudflare's storage metrics. */
 export const R2_OPTIONAL_PUBLISH_LIMIT_BYTES = 9_500_000_000;
+export const R2_TIMETABLE_PUBLISH_LIMIT_BYTES = 9_000_000_000;
+const NEW_OBJECT_METADATA_RESERVE_BYTES = 512;
 
 export class R2ObjectStore implements ObjectStore {
   private readonly fetchImpl: typeof fetch;
   private readonly timeoutMs: number;
   private readonly maxRateLimitRetries: number;
   private readonly sleep: (ms: number) => Promise<void>;
+
+  private writeBudget: { remainingBytes: number; accountedSizes: Map<string, number> } | undefined;
 
   constructor(private readonly config: R2StoreConfig) {
     this.fetchImpl = config.fetchImpl ?? fetch;
@@ -163,7 +167,34 @@ export class R2ObjectStore implements ObjectStore {
     return new Uint8Array(await response.arrayBuffer());
   }
 
+  limitWriteGrowth(remainingBytes: number, existing: readonly StoredObject[]): void {
+    if (!Number.isSafeInteger(remainingBytes) || remainingBytes < 0 || this.writeBudget) {
+      throw new Error("Cannot initialise the R2 write budget");
+    }
+    this.writeBudget = {
+      remainingBytes,
+      accountedSizes: new Map(existing.map(({ key, sizeBytes }) => [key, sizeBytes])),
+    };
+  }
+
+  private reserveWrite(key: string, sizeBytes: number): void {
+    const budget = this.writeBudget;
+    if (!budget) return;
+    const existing = budget.accountedSizes.get(key);
+    const growth =
+      existing === undefined
+        ? sizeBytes + NEW_OBJECT_METADATA_RESERVE_BYTES
+        : Math.max(0, sizeBytes - existing);
+    if (growth > budget.remainingBytes) {
+      throw new Error(`R2 write budget exhausted before uploading ${key}`);
+    }
+    // Reserve synchronously before the request. Failed uploads may have reached R2.
+    budget.remainingBytes -= growth;
+    budget.accountedSizes.set(key, sizeBytes);
+  }
+
   async putBytes(key: string, value: Uint8Array): Promise<void> {
+    this.reserveWrite(key, value.byteLength);
     const response = await this.request(this.objectUrl(key), {
       method: "PUT",
       /* A copy of the view's own bytes: a `Uint8Array` over a larger buffer would otherwise be
@@ -177,6 +208,7 @@ export class R2ObjectStore implements ObjectStore {
   }
 
   async put(key: string, value: string): Promise<void> {
+    if (this.writeBudget) this.reserveWrite(key, Buffer.byteLength(value));
     const response = await this.request(this.objectUrl(key), {
       method: "PUT",
       body: value,

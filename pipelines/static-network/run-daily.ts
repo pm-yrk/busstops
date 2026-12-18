@@ -11,6 +11,8 @@ import {
   ArtifactStore,
   annotateReport,
   r2StoreFromEnv,
+  R2_TIMETABLE_PUBLISH_LIMIT_BYTES,
+  versionInObjectKey,
   type ObjectStore,
 } from "@busstops/pipeline-core";
 import { assembleGtfsNetwork } from "./src/gtfs-assemble.js";
@@ -29,6 +31,7 @@ import {
 import {
   DEPARTURE_BUCKETS,
   DEPARTURES_PREFIX,
+  PATTERN_TRIPS_PREFIX,
   encodeDepartureShardFromJsonl,
 } from "./src/departures-index.js";
 import type { PatternTripRow } from "./src/departures-index.js";
@@ -174,6 +177,46 @@ async function main(): Promise<number> {
         return 0;
       }
     }
+  }
+
+  if (departuresOnly) {
+    const accountBytes = await store.accountStorageBytes();
+    const availableBytes = R2_TIMETABLE_PUBLISH_LIMIT_BYTES - accountBytes;
+    const manifest = await artifacts.readManifest(SHARDED.index);
+    const inventory =
+      availableBytes > 0 && manifest
+        ? (
+            await Promise.all(
+              horizon.serviceDates.flatMap((date) =>
+                [DEPARTURES_PREFIX, PATTERN_TRIPS_PREFIX, SHARDED.journeyRoutes].map((family) =>
+                  store.listDetailed(`data/${family}/${date}/`),
+                ),
+              ),
+            )
+          ).flat()
+        : [];
+    const existing = new Set(
+      inventory
+        .filter(({ key }) => versionInObjectKey(key) === manifest?.version)
+        .map(({ key }) => key),
+    );
+    const datesToPublish = horizon.serviceDates.filter(
+      (date) =>
+        [...existing].filter((key) => key.startsWith(`data/${DEPARTURES_PREFIX}/${date}/`)).length <
+        Math.floor(DEPARTURE_BUCKETS * 0.95),
+    );
+    // A published date has historically taken about 1.27 GB. Leave room for larger source days.
+    const reservedBytes = datesToPublish.length * 1_500_000_000;
+    report.storageBudget = { accountBytes, availableBytes, reservedBytes, datesToPublish };
+    if (availableBytes <= 0 || reservedBytes > availableBytes) {
+      report.outcome = "storage_budget";
+      console.error(
+        "Timetable refresh stopped before publishing because R2 storage is too close to the free allowance.",
+      );
+      writeReport(report);
+      return 1;
+    }
+    store.limitWriteGrowth(availableBytes, inventory);
   }
 
   // NaPTAN only. The timetable no longer comes from paging the dataset catalogue.
@@ -959,6 +1002,7 @@ function writeReport(report: Record<string, unknown>): void {
     serviceBuckets: report.serviceBuckets,
     serviceNames: report.serviceNames,
     prunedServiceDates: report.prunedServiceDates,
+    storageBudget: report.storageBudget,
     publishedDatasets: Array.isArray(report.published) ? report.published.length : undefined,
     failed: report.failed,
     departureShards: report.departureShards,
