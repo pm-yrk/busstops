@@ -305,7 +305,7 @@ jobs:
         run: |
           VITE_JOURNEY_PLANNER_ENABLED=$(node scripts/preview-journey-planner-flag.mjs)
           export VITE_JOURNEY_PLANNER_ENABLED
-          npm run build --workspace @busstops/web
+          VITE_STATIC_MAP_STOPS=true npm run build --workspace @busstops/web
 
       - name: Generate the Content-Security-Policy for that origin
         run: |
@@ -315,6 +315,9 @@ jobs:
           test -f apps/web/dist/_redirects || { echo "::error::_redirects missing"; exit 1; }
           echo "--- generated policy ---"
           grep -m1 'Content-Security-Policy' apps/web/dist/_headers
+
+      - name: Build the national stop tiles
+        run: npx --no-install tsx scripts/build-map-stops.ts apps/web/dist
 
       - name: Deploy the Pages preview
         id: pages

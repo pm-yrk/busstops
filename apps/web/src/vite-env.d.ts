@@ -2,6 +2,7 @@
 
 interface ImportMetaEnv {
   readonly VITE_JOURNEY_PLANNER_ENABLED?: string;
+  readonly VITE_STATIC_MAP_STOPS?: string;
   /**
    * Absolute origin of the Bus Stops edge API, baked in at build time.
    *

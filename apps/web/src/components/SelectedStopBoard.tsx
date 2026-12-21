@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import type { StopDeparturesResponse } from "@busstops/contracts";
+import type { MapStopSummary, StopDeparturesResponse } from "@busstops/contracts";
 import { apiClient, ApiError } from "../lib/api.js";
 import { haversineMetresBrowser, type LatLon } from "../lib/geo.js";
 import { distanceLabel, walkingMinutes } from "../lib/format.js";
@@ -24,6 +24,7 @@ import "./SelectedStopBoard.css";
 
 export interface SelectedStopBoardProps {
   atcoCode: string;
+  summary?: MapStopSummary | undefined;
   onClose: () => void;
   /**
    * Where the stop turned out to be, once it is known.
@@ -113,6 +114,7 @@ function StopFacts({
 
 export function SelectedStopBoard({
   atcoCode,
+  summary,
   onClose,
   onResolved,
   userCoordinate = null,
@@ -194,7 +196,12 @@ export function SelectedStopBoard({
         ×
       </button>
 
-      {error !== null && <p className="selected-stop__error">{error}</p>}
+      {!response && summary && <h2>{summary.name}</h2>}
+      {error !== null && (
+        <p className="selected-stop__error">
+          {summary ? "Arrivals for this stop are temporarily unavailable." : error}
+        </p>
+      )}
 
       {error === null && response === null && (
         <LoadingBus label="Loading arrivals for this stop" compact />

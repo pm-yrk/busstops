@@ -49,12 +49,6 @@ export function HomePage() {
           <Link to="/search" className="home__cta-secondary">
             Search for a stop
           </Link>
-          <a
-            href="https://portfolio-assets.busstops.pages.dev/live/demo"
-            className="home__cta-secondary"
-          >
-            Try the interactive demo
-          </a>
         </div>
       </section>
 

@@ -8,6 +8,7 @@ on:
       - tests/e2e/map-paints.spec.ts
       - .github/workflows/preview-map.yml
       - scripts/preview-journey-planner-flag.mjs
+      - scripts/build-map-stops.ts
 
 permissions:
   contents: read
@@ -40,8 +41,10 @@ jobs:
         run: |
           VITE_JOURNEY_PLANNER_ENABLED=$(node scripts/preview-journey-planner-flag.mjs)
           export VITE_JOURNEY_PLANNER_ENABLED
-          npm run build --workspace @busstops/web
+          VITE_STATIC_MAP_STOPS=true npm run build --workspace @busstops/web
           node scripts/generate-headers.mjs apps/web/dist "$API_ORIGIN" "$MAP_ORIGIN"
+      - name: Build the national stop tiles
+        run: npx --no-install tsx scripts/build-map-stops.ts apps/web/dist
       - name: Publish the frontend
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -57,7 +60,7 @@ jobs:
             const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
             const stops = page.waitForResponse((response) => {
               const url = new URL(response.url());
-              return url.pathname === '/v1/map' && url.searchParams.get('layer') === 'stops' && response.ok();
+              return url.pathname.startsWith('/map-stops/tiles/') && response.ok();
             });
             const buses = page.waitForResponse((response) => {
               const url = new URL(response.url());

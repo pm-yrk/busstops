@@ -115,7 +115,7 @@ jobs:
           VITE_API_URL: ${{ steps.worker.outputs.url }}
           VITE_MAP_STYLE_URL: "https://tiles.openfreemap.org/styles/liberty"
         run: |
-          npm run build --workspace @busstops/web
+          VITE_STATIC_MAP_STOPS=true npm run build --workspace @busstops/web
           node scripts/generate-headers.mjs apps/web/dist \
             "${{ steps.worker.outputs.url }}" \
             "https://tiles.openfreemap.org"
@@ -124,6 +124,9 @@ jobs:
         run: |
           test -f apps/web/dist/_headers || { echo "::error::_headers missing from the build"; exit 1; }
           test -f apps/web/dist/_redirects || { echo "::error::_redirects missing from the build"; exit 1; }
+
+      - name: Build the national stop tiles
+        run: npx --no-install tsx scripts/build-map-stops.ts apps/web/dist
 
       - name: Deploy the web app
         env:

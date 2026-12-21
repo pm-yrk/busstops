@@ -20,6 +20,7 @@ import { useCurrentLocation, type CurrentLocation } from "../lib/use-current-loc
 import { delayLabel, distanceLabel } from "../lib/format.js";
 import { LoadingBus } from "../components/LoadingBus.js";
 import { MapView } from "../components/MapView.js";
+import { loadStaticMapStops } from "../lib/static-map-stops.js";
 import { fetchMapWithFallback } from "../lib/map-fallback.js";
 import { SelectedStopBoard } from "../components/SelectedStopBoard.js";
 import { SelectedVehicleBoard } from "../components/SelectedVehicleBoard.js";
@@ -206,8 +207,15 @@ export function LiveMapPage() {
     [viewportKey],
   );
   const stopFetcher = useCallback(
-    (signal: AbortSignal) => fetchLayer("stops", signal),
-    [fetchLayer],
+    async (signal: AbortSignal) => ({
+      ...(import.meta.env.VITE_STATIC_MAP_STOPS === "true"
+        ? await loadStaticMapStops(clamped, signal)
+        : await fetchLayer("stops", signal)),
+      viewportKey,
+    }),
+    // The rounded viewport key matches the coordinates sent by the map API.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [fetchLayer, viewportKey],
   );
   const busFetcher = useCallback(
     (signal: AbortSignal) => fetchLayer("vehicles", signal),
@@ -536,6 +544,7 @@ export function LiveMapPage() {
                 <SelectedStopBoard
                   key={selectedStop}
                   atcoCode={selectedStop}
+                  summary={stops.find((stop) => stop.atcoCode === selectedStop)}
                   /*
                    * Proximity, and nothing more.
                    *
@@ -603,10 +612,7 @@ export function LiveMapPage() {
                 </p>
                 <button type="button" className="button button--secondary" onClick={reload}>
                   Try again
-                </button>{" "}
-                <a href="https://portfolio-assets.busstops.pages.dev/live/demo">
-                  Try the interactive demo
-                </a>
+                </button>
               </div>
             )}
 
