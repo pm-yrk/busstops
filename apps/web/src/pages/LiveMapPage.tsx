@@ -187,9 +187,10 @@ export function LiveMapPage() {
     Math.max(MAP_QUERY_LIMITS.minZoom, Math.round(zoom)),
   );
 
-  const viewportKey = [clamped.west, clamped.south, clamped.east, clamped.north, safeZoom].join(
-    ",",
-  );
+  const viewportKey =
+    [clamped.west, clamped.south, clamped.east, clamped.north]
+      .map((value) => value.toFixed(5))
+      .join(",") + `,${safeZoom}`;
   const fetchLayer = useCallback(
     async (layer: "stops" | "vehicles", signal: AbortSignal) => ({
       ...(await fetchMapWithFallback(
@@ -212,8 +213,12 @@ export function LiveMapPage() {
     (signal: AbortSignal) => fetchLayer("vehicles", signal),
     [fetchLayer],
   );
-  const stopLayer = useFetch(stopFetcher);
-  const busLayer = useFetch(busFetcher, { refreshMs: REFRESH_INTERVAL_MS });
+  const stopLayer = useFetch(stopFetcher, { enabled: layers.stops });
+  const busLayer = useFetch(busFetcher, {
+    enabled: layers.vehicles,
+    refreshMs: REFRESH_INTERVAL_MS,
+    stopPollingOnError: true,
+  });
   const stopOutcome = stopLayer.data?.viewportKey === viewportKey ? stopLayer.data : null;
   const busOutcome = busLayer.data?.viewportKey === viewportKey ? busLayer.data : null;
   const stopResponse = stopOutcome?.response ?? null;
@@ -235,17 +240,15 @@ export function LiveMapPage() {
       },
     };
   }, [stopResponse, busResponse]);
-  const error = stopLayer.error ?? busLayer.error;
-  const loading = stopLayer.loading || busLayer.loading;
+  const stopError = layers.stops ? stopLayer.error : null;
+  const busError = layers.vehicles ? busLayer.error : null;
+  const error = stopError ?? busError;
+  const loading = (layers.stops && stopLayer.loading) || (layers.vehicles && busLayer.loading);
   const missing =
-    stopLayer.error && !stopResponse
-      ? "Stops"
-      : busLayer.error && !busResponse
-        ? "Live buses"
-        : null;
+    stopError && !stopResponse ? "Stops" : busError && !busResponse ? "Live buses" : null;
   const reload = () => {
-    if (!stopResponse || stopLayer.error) stopLayer.reload();
-    busLayer.reload();
+    if (layers.stops && (!stopResponse || stopError)) stopLayer.reload();
+    if (layers.vehicles) busLayer.reload();
   };
 
   const now = useTicker();
@@ -598,7 +601,10 @@ export function LiveMapPage() {
                 </p>
                 <button type="button" className="button button--secondary" onClick={reload}>
                   Try again
-                </button>
+                </button>{" "}
+                <a href="https://portfolio-assets.busstops.pages.dev/live/demo">
+                  Try the interactive demo
+                </a>
               </div>
             )}
 

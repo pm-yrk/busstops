@@ -23,6 +23,8 @@ export interface UseFetchOptions {
   timeoutMs?: number;
   /** Automatic refresh interval; omit for no polling. */
   refreshMs?: number;
+  /** Require a successful request (or a manual retry) before polling again. */
+  stopPollingOnError?: boolean;
   /** Set false to skip fetching entirely, e.g. while a required parameter is missing. */
   enabled?: boolean;
 }
@@ -36,7 +38,7 @@ export function useFetch<T>(
   fetcher: (signal: AbortSignal) => Promise<T>,
   options: UseFetchOptions = {},
 ): FetchState<T> {
-  const { timeoutMs = 8000, refreshMs, enabled = true } = options;
+  const { timeoutMs = 8000, refreshMs, enabled = true, stopPollingOnError = false } = options;
 
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<Error | null>(null);
@@ -84,10 +86,12 @@ export function useFetch<T>(
   }, [fetcher, nonce, enabled, timeoutMs]);
 
   useEffect(() => {
-    if (!refreshMs || !enabled) return;
-    const interval = setInterval(reload, refreshMs);
+    if (!refreshMs || !enabled || (stopPollingOnError && error)) return;
+    const interval = setInterval(() => {
+      if (!document.hidden) reload();
+    }, refreshMs);
     return () => clearInterval(interval);
-  }, [refreshMs, enabled, reload]);
+  }, [refreshMs, enabled, error, reload, stopPollingOnError]);
 
   return { data, error, loading, timedOut, reload };
 }

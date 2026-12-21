@@ -47,8 +47,14 @@ export function HomePage() {
             Open the live map
           </Link>
           <Link to="/search" className="home__cta-secondary">
-            Or search for a stop
+            Search for a stop
           </Link>
+          <a
+            href="https://portfolio-assets.busstops.pages.dev/live/demo"
+            className="home__cta-secondary"
+          >
+            Try the interactive demo
+          </a>
         </div>
       </section>
 
