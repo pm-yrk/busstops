@@ -123,7 +123,9 @@ export function SelectedVehicleBoard({
           </dl>
 
           <p className="selected-vehicle__links">
-            <Link to={vehicleHref(vehicle.vehicleRef, { bounds })}>Everything about this bus</Link>
+            <Link to={vehicleHref(vehicle.vehicleRef, { bounds })} state={{ bus: summary }}>
+              Everything about this bus
+            </Link>
             {data?.routeId && (
               <>
                 {" · "}

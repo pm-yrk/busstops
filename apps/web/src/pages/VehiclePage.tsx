@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
-import type { VehicleDetailResponse } from "@busstops/contracts";
+import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
+import { MapVehicleSummarySchema, type VehicleDetailResponse } from "@busstops/contracts";
 import { LoadingBus } from "../components/LoadingBus.js";
 import { BusStoppedPanel } from "../components/BusStoppedPanel.js";
 import { OfficialNotices } from "../components/OfficialNotices.js";
@@ -13,10 +13,11 @@ import {
   ServiceBanner,
   StateLozenge,
 } from "../components/primitives.js";
-import { apiClient } from "../lib/api.js";
+import { apiClient, ApiError } from "../lib/api.js";
+import { loadStaticMapStops } from "../lib/static-map-stops.js";
 import { useFetch, useTicker } from "../lib/use-fetch.js";
 import { delayLabel, formatLondonTime } from "../lib/format.js";
-import { haversineMetresBrowser } from "../lib/geo.js";
+import { boundsAroundVehicle, boundsParam, haversineMetresBrowser } from "../lib/geo.js";
 import { savedPlatform, suggestPlatform, walkingUrlFor } from "../lib/navigation-handoff.js";
 import "./VehiclePage.css";
 import { PixelSectionHeading } from "../components/pixel/PixelSectionHeading.js";
@@ -48,6 +49,7 @@ export function VehiclePage() {
 
 function VehicleDetails({ vehicleRef }: { vehicleRef: string }) {
   const [searchParams] = useSearchParams();
+  const { state: navigationState } = useLocation();
   const [showAllStops, setShowAllStops] = useState(false);
   const [showStoppedPanel, setShowStoppedPanel] = useState(false);
 
@@ -76,10 +78,29 @@ function VehicleDetails({ vehicleRef }: { vehicleRef: string }) {
   } = useFetch<VehicleDetailResponse>(fetcher, {
     timeoutMs: LOADING_TIMEOUT_MS,
     refreshMs: REFRESH_INTERVAL_MS,
+    stopPollingOnError: true,
     enabled: vehicleRef.length > 0 && bbox !== null,
   });
 
   const now = useTicker();
+  const navigationBus = MapVehicleSummarySchema.safeParse(navigationState?.bus);
+  const savedBus =
+    navigationBus.success && navigationBus.data.vehicleRef === vehicleRef
+      ? navigationBus.data
+      : null;
+  const fetchLivePosition = useCallback(
+    async (signal: AbortSignal) => {
+      if (!bbox) return { bus: null };
+      const layer = await apiClient.mapLayer(bbox, 15, "vehicles", signal);
+      return { bus: layer.data.vehicles.find((bus) => bus.vehicleRef === vehicleRef) ?? null };
+    },
+    [bbox, vehicleRef],
+  );
+  const detailUnavailable = error instanceof ApiError && error.status >= 500;
+  const position = useFetch(fetchLivePosition, {
+    enabled: Boolean(bbox && vehicleRef && detailUnavailable && !response && !savedBus),
+  });
+  const reportedBus = loading || detailUnavailable ? (savedBus ?? position.data?.bus) : null;
 
   /*
    * What "Bus Stopped?" actually knows, fetched only when someone asks.
@@ -154,7 +175,9 @@ function VehicleDetails({ vehicleRef }: { vehicleRef: string }) {
       try {
         const [busLayer, stopLayer] = await Promise.allSettled([
           apiClient.mapLayer(bbox, 15, "vehicles", controller.signal),
-          apiClient.mapLayer(bbox, 15, "stops", controller.signal),
+          import.meta.env.VITE_STATIC_MAP_STOPS === "true"
+            ? loadStaticMapStops(bbox, controller.signal).then(({ response }) => response)
+            : apiClient.mapLayer(bbox, 15, "stops", controller.signal),
         ]);
         if (controller.signal.aborted) return;
         if (busLayer.status === "rejected" && stopLayer.status === "rejected") {
@@ -271,14 +294,46 @@ function VehicleDetails({ vehicleRef }: { vehicleRef: string }) {
     );
   }
 
-  if (loading && !response) {
+  if (loading && !response && !reportedBus) {
     return <LoadingBus label="Loading bus" timedOut={timedOut} />;
+  }
+
+  if (!response && detailUnavailable && !savedBus && !position.data && !position.error) {
+    return <LoadingBus label="Looking for this bus’s last reported position" />;
+  }
+
+  if (!response && reportedBus) {
+    const reportedArea = boundsParam(boundsAroundVehicle(reportedBus.coordinate));
+    return (
+      <article className="page vehicle-page">
+        <header className="vehicle-page__header">
+          {reportedBus.routePublicName && <RouteBadge name={reportedBus.routePublicName} />}
+          <h1>{reportedBus.destinationName ?? "Destination not published"}</h1>
+        </header>
+        <p role="status">
+          {detailUnavailable
+            ? "Showing the last reported position. Upcoming stops and arrival times are temporarily unavailable."
+            : "Showing the last reported position while the timetable loads."}
+        </p>
+        <p>{delayLabel(reportedBus.delaySeconds)}</p>
+        <Link to={`/live?bbox=${reportedArea}`}>See its last reported area on the live map</Link>
+        {detailUnavailable && (
+          <button type="button" className="button-quiet" onClick={reload}>
+            Retry full bus details
+          </button>
+        )}
+      </article>
+    );
   }
 
   if (!response) {
     return (
       <ErrorState
-        title="We could not find this bus"
+        title={
+          detailUnavailable
+            ? "Bus details are temporarily unavailable"
+            : "We could not find this bus"
+        }
         description={
           error?.message ??
           "This bus is no longer reporting a position. Bus references change every day, so links do not last."

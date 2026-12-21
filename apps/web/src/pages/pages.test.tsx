@@ -16,6 +16,7 @@ import { LiveMapPage } from "./LiveMapPage.js";
 import { OperatorPage } from "./OperatorPage.js";
 import { RoutePage } from "./RoutePage.js";
 import { SearchPage } from "./SearchPage.js";
+import { VehiclePage } from "./VehiclePage.js";
 import { ApiError, apiClient } from "../lib/api.js";
 
 const meta: ResponseMeta = {
@@ -1080,4 +1081,44 @@ describe("search results go somewhere", () => {
       expect(link.getAttribute("href")).not.toMatch(/^\/search/);
     }
   });
+});
+
+it("keeps the selected live bus visible when its timetable lookup fails", async () => {
+  vi.spyOn(apiClient, "vehicle").mockRejectedValue(
+    new ApiError("Storage unavailable", 500, "internal"),
+  );
+  const map = vi.spyOn(apiClient, "mapLayer");
+  render(
+    <MemoryRouter
+      initialEntries={[
+        {
+          pathname: "/vehicles/live-bus",
+          search: "?bbox=-1.13,53.92,-1.08,53.96",
+          state: {
+            bus: {
+              vehicleRef: "live-bus",
+              coordinate: { lon: -1.11, lat: 53.94 },
+              bearingDegrees: null,
+              routePublicName: "14",
+              routeId: null,
+              routePatternId: null,
+              destinationName: "Woodthorpe Shops",
+              delaySeconds: null,
+              freshnessSeconds: 22,
+              motionState: "unknown",
+            },
+          },
+        },
+      ]}
+    >
+      <Routes>
+        <Route path="/vehicles/:vehicleRef" element={<VehiclePage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+  expect(await screen.findByRole("heading", { name: "Woodthorpe Shops" })).toBeTruthy();
+  expect(
+    await screen.findByText(/upcoming stops and arrival times are temporarily unavailable/i),
+  ).toBeTruthy();
+  expect(map).not.toHaveBeenCalled();
 });

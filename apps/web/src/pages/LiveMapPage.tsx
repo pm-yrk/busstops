@@ -686,6 +686,7 @@ export function LiveMapPage() {
                                 to={vehicleHref(vehicle.vehicleRef, {
                                   coordinate: vehicle.coordinate,
                                 })}
+                                state={{ bus: vehicle }}
                                 className="live-map__item-title"
                               >
                                 {vehicle.destinationName ?? "Destination unknown"}
