@@ -2,7 +2,9 @@
 
 **Live bus information for passengers, with a second operational view for the people running the network.**
 
-[**Open the live preview →**](https://preview.busstops.pages.dev)
+[**Try the interactive map demo →**](https://portfolio-assets.busstops.pages.dev/live/demo) · [Open the live preview](https://preview.busstops.pages.dev/live)
+
+Select a moving bus to see its destination, next stops and changing arrival times. The demo uses a built-in simulation and works independently of the live feed.
 
 <img width="1440" height="900" alt="BusStops_Home" src="https://github.com/user-attachments/assets/07fadc9b-feb2-43e5-9853-29e95573e5e0" />
 

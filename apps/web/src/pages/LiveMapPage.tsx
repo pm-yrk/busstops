@@ -151,7 +151,10 @@ export function LiveMapPage() {
     error,
     loading,
     reload,
-  } = useFetch<MapAttemptOutcome<MapResponse>>(fetcher, { refreshMs: REFRESH_INTERVAL_MS });
+  } = useFetch<MapAttemptOutcome<MapResponse>>(fetcher, {
+    refreshMs: layers.vehicles ? REFRESH_INTERVAL_MS : undefined,
+    stopPollingOnError: true,
+  });
   const response = outcome?.response ?? null;
   // In an effect, not during render: the fetcher reads this on its next call, which is always after
   // a commit, so there is nothing to gain from assigning it a moment earlier and a lint rule to break.
@@ -266,12 +269,12 @@ export function LiveMapPage() {
             <p>
               {error instanceof ApiError && error.code === "bbox_too_large"
                 ? "That area is too large to load at once. Zoom in and the map will update."
-                : "We could not load stops and buses for this area. The map below is still yours to " +
-                  "move; we tried three times, including a smaller area."}
+                : "We could not load stops and buses for this area. Move the map or try again."}
             </p>
             <button type="button" className="button button--secondary" onClick={reload}>
               Try again
-            </button>
+            </button>{" "}
+            <Link to="/live/demo">Try the interactive demo</Link>
           </div>
         )}
 

@@ -38,6 +38,7 @@ import "./MapView.css";
 const SOURCES = { stops: "busstops-stops", vehicles: "busstops-vehicles" } as const;
 
 export interface MapViewProps {
+  style?: StyleSpecification;
   bounds: Bounds;
   stops: readonly MapStopSummary[];
   vehicles: readonly MapVehicleSummary[];
@@ -89,6 +90,7 @@ export function configuredStyleUrl(): string | StyleSpecification | null {
 }
 
 export function MapView({
+  style,
   bounds,
   stops,
   vehicles,
@@ -110,7 +112,7 @@ export function MapView({
   const [failed, setFailed] = useState(false);
   const [ready, setReady] = useState(false);
   const [scale, setScale] = useState<MapScale>(() => scaleForZoom(14));
-  const styleUrl = configuredStyleUrl();
+  const styleUrl = style ?? configuredStyleUrl();
 
   /*
    * The latest handler, without re-creating the map to get it.
