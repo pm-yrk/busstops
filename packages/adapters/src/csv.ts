@@ -35,8 +35,7 @@ export function parseCsvLine(line: string): string[] {
 }
 
 /** Splits CSV text into logical rows, respecting newlines inside quoted fields. */
-export function splitCsvRows(text: string): string[] {
-  const rows: string[] = [];
+function* csvRows(text: string): Generator<string> {
   let current = "";
   let inQuotes = false;
 
@@ -50,33 +49,38 @@ export function splitCsvRows(text: string): string[] {
     }
     if (!inQuotes && (char === "\n" || char === "\r")) {
       if (char === "\r" && text[i + 1] === "\n") i += 1;
-      if (current.length > 0) rows.push(current);
+      if (current.length > 0) yield current;
       current = "";
       continue;
     }
     current += char;
   }
-  if (current.length > 0) rows.push(current);
-  return rows;
+  if (current.length > 0) yield current;
 }
 
-/** Parses CSV text into header-keyed records. Rows with the wrong field count are skipped. */
-export function parseCsv(text: string): Record<string, string>[] {
-  // NaPTAN exports are UTF-8 with a BOM, which would otherwise corrupt the first header name.
-  const rows = splitCsvRows(text.replace(/^\uFEFF/, ""));
-  if (rows.length === 0) return [];
+export function splitCsvRows(text: string): string[] {
+  return [...csvRows(text)];
+}
 
-  const headers = parseCsvLine(rows[0]!).map((h) => h.trim());
-  const records: Record<string, string>[] = [];
+/** Reads header-keyed rows without retaining the full table in memory. */
+export function* csvRecords(text: string): Generator<Record<string, string>> {
+  const rows = csvRows(text);
+  const first = rows.next();
+  if (first.done) return;
 
-  for (let i = 1; i < rows.length; i++) {
-    const values = parseCsvLine(rows[i]!);
+  const headers = parseCsvLine(first.value.replace(/^\uFEFF/, "")).map((header) => header.trim());
+  for (const row of rows) {
+    const values = parseCsvLine(row);
     if (values.length !== headers.length) continue;
     const record: Record<string, string> = {};
     headers.forEach((header, index) => {
       record[header] = values[index] ?? "";
     });
-    records.push(record);
+    yield record;
   }
-  return records;
+}
+
+/** Parses CSV text into header-keyed records. Rows with the wrong field count are skipped. */
+export function parseCsv(text: string): Record<string, string>[] {
+  return [...csvRecords(text)];
 }

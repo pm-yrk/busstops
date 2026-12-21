@@ -1,7 +1,13 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile, appendFile } from "node:fs/promises";
 import { join } from "node:path";
-import { normalizeNaptanCsv } from "../packages/adapters/src/naptan.js";
+import { csvRecords } from "../packages/adapters/src/csv.js";
+import {
+  isBusRelatedStopType,
+  NaptanCsvRowSchema,
+  normalizeNaptanRow,
+  parseStatus,
+} from "../packages/adapters/src/naptan.js";
 import { NAPTAN_CSV_URL } from "../pipelines/static-network/src/sources.js";
 import { stopTileKey } from "../apps/web/src/lib/static-map-stops.js";
 import type { MapStopSummary } from "@busstops/contracts";
@@ -19,11 +25,15 @@ async function main() {
   const localCsv = process.argv[3];
   const csv = localCsv ? await readFile(localCsv, "utf8") : await downloadNaptan();
   const generatedAt = new Date().toISOString();
-  const { stops } = normalizeNaptanCsv(csv, { retrievedAt: generatedAt });
   const tiles = new Map<string, MapStopSummary[]>();
   const seen = new Set<string>();
-  for (const stop of stops) {
-    if (!stop.active || seen.has(stop.atcoCode)) continue;
+  for (const raw of csvRecords(csv)) {
+    if (!raw.StopType || !isBusRelatedStopType(raw.StopType)) continue;
+    const parsed = NaptanCsvRowSchema.safeParse(raw);
+    if (!parsed.success || parseStatus(parsed.data.Status) !== "active") continue;
+    if (seen.has(parsed.data.ATCOCode)) continue;
+    const stop = normalizeNaptanRow(parsed.data, { retrievedAt: generatedAt });
+    if (!stop) continue;
     seen.add(stop.atcoCode);
     const { lon, lat } = stop.locationCoordinate;
     const key = stopTileKey(lon, lat);
