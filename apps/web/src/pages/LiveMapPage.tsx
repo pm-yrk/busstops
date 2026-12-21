@@ -315,11 +315,11 @@ export function LiveMapPage() {
    */
   const overlay = useMemo(() => {
     const data = selected.detail?.data;
-    if (!data) return null;
+    if (!data && sessionTrail.length < 2) return null;
 
     const { travelled, remaining } = splitShapeAtProgress(
-      data.scheduledShape,
-      data.progressAlongShapeMetres,
+      data?.scheduledShape ?? [],
+      data?.progressAlongShapeMetres ?? null,
     );
 
     /*
@@ -329,7 +329,7 @@ export function LiveMapPage() {
      * simply has no point drawn on a line that is also off screen.
      */
     const byAtco = new Map(stops.map((stop) => [stop.atcoCode, stop.coordinate]));
-    const ahead = data.nextStops.filter((stop) => !stop.passed);
+    const ahead = (data?.nextStops ?? []).filter((stop) => !stop.passed);
     const upcoming = ahead
       .map((stop) => {
         const coordinate = byAtco.get(stop.atcoCode);
@@ -351,7 +351,7 @@ export function LiveMapPage() {
      * dedupe is by timestamp, which is the identity of an observation — the newest server bucket
      * and the first few refreshes legitimately describe the same moments.
      */
-    const merged = [...data.recentTrace, ...sessionTrail];
+    const merged = [...(data?.recentTrace ?? []), ...sessionTrail];
     const byMoment = new Map(merged.map((point) => [point.observedAt, point]));
 
     return {
@@ -364,7 +364,7 @@ export function LiveMapPage() {
        * bounded window, so its last entry is the terminus only when the window reached it.
        */
       destination:
-        last && lastCoordinate && data.nextStopsState === "ahead" && ahead.length < 40
+        last && lastCoordinate && data?.nextStopsState === "ahead" && ahead.length < 40
           ? { coordinate: lastCoordinate, name: last.name }
           : null,
     };
@@ -566,7 +566,9 @@ export function LiveMapPage() {
                 <SelectedVehicleBoard
                   key={selectedVehicle}
                   bounds={selectedBounds}
-                  summary={selectedBus}
+                  summary={
+                    vehicles.find((bus) => bus.vehicleRef === selectedVehicle) ?? selectedBus
+                  }
                   onRetry={selected.reload}
                   onClose={() => setSelectedVehicle(null)}
                   detail={selected.detail}
