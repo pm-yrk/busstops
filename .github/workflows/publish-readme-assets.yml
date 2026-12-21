@@ -1,11 +1,10 @@
-name: Publish portfolio demo and images
+name: Publish portfolio images
 
 on:
   push:
     branches: [main]
     paths:
       - ".github/workflows/publish-readme-assets.yml"
-      - "apps/web/src/pages/MapDemoPage.tsx"
       - "apps/web/public/portfolio/**"
   workflow_dispatch:
 
@@ -27,17 +26,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: npm
-
-      - run: npm ci --no-audit --no-fund
-
-      - name: Build the interactive demo
-        run: npm run build --workspace @busstops/web
 
       - name: Collect portfolio screenshots
         run: |
           set -euxo pipefail
-          cp -a apps/web/dist /tmp/readme-assets
+          mkdir -p /tmp/readme-assets
+          echo "/live/demo https://preview.busstops.pages.dev/live 301" > /tmp/readme-assets/_redirects
           cp apps/web/public/portfolio/busstops-home.png /tmp/readme-assets/busstops-home.png
           cp apps/web/public/portfolio/busstops-pro.png /tmp/readme-assets/busstops-pro.png
           git clone --depth 1 https://github.com/pm-yrk/Copycat-hl.git /tmp/copycat
@@ -50,7 +44,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          npx --no-install wrangler pages deploy /tmp/readme-assets \
+          npx --yes wrangler@4 pages deploy /tmp/readme-assets \
             --project-name busstops \
             --branch portfolio-assets
 
@@ -68,9 +62,3 @@ jobs:
             test -s "/tmp/$name"
             file "/tmp/$name"
           done
-
-      - name: Verify the deployed demo shell
-        run: |
-          curl --fail --silent --show-error --retry 5 --retry-all-errors \
-            https://portfolio-assets.busstops.pages.dev/live/demo -o /tmp/demo.html
-          grep -q 'type="module"' /tmp/demo.html

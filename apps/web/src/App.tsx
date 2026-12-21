@@ -40,10 +40,6 @@ const LiveMapPage = lazy(() =>
   import("./pages/LiveMapPage.js").then((m) => ({ default: m.LiveMapPage })),
 );
 
-const MapDemoPage = lazy(() =>
-  import("./pages/MapDemoPage.js").then((m) => ({ default: m.MapDemoPage })),
-);
-
 export function App() {
   const location = useLocation();
   // The live map manages its own full-height layout; other pages use the standard shell.
@@ -91,7 +87,6 @@ export function App() {
             <Routes>
               <Route path="/" element={<HomePage />} />
               <Route path="/live" element={<LiveMapPage />} />
-              <Route path="/live/demo" element={<MapDemoPage />} />
               <Route path="/live/stops/:stopId" element={<LiveMapPage />} />
               <Route path="/stops/:stopId" element={<StopPage />} />
               <Route path="/vehicles/:vehicleRef" element={<VehiclePage />} />

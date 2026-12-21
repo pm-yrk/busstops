@@ -273,8 +273,7 @@ export function LiveMapPage() {
             </p>
             <button type="button" className="button button--secondary" onClick={reload}>
               Try again
-            </button>{" "}
-            <Link to="/live/demo">Try the interactive demo</Link>
+            </button>
           </div>
         )}
 
