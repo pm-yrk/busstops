@@ -1,0 +1,48 @@
+name: Daily bus service brief
+on:
+  schedule:
+    - cron: "40 6 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/free-brief.yml
+permissions: {}
+jobs:
+  brief:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify the published horizon and summarise available coverage
+        run: |
+          set -euo pipefail
+          curl --max-time 30 -fsS --retry 2 https://timetable.busstops.pages.dev/routes.json -o routes.json
+          curl --max-time 30 -fsS --retry 2 https://conditions.busstops.pages.dev/index.json -o conditions.json
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json,datetime as dt
+          from zoneinfo import ZoneInfo
+          r=json.load(open("routes.json"))
+          c=json.load(open("conditions.json"))
+          today=dt.datetime.now(ZoneInfo('Europe/London')).date()
+          print("## Published timetable for",today)
+          print(len(r["regions"]),"English regions")
+          print()
+          print("|Service date|Trip records in regional files|")
+          print("|---|---:|")
+          for n in range(3):
+              day=str(today+dt.timedelta(days=n))
+              i=r["dates"].index(day)
+              trips=sum(row[i] for row in r["counts"].values())
+              if not trips: raise SystemExit("Published timetable has a gap")
+              print(f"|{day}|{trips:,}|")
+          print()
+          print("Regional files can overlap. Trip records include scheduled services only.")
+          print()
+          for label,prefix in [("Official notices","disruptions/"),("Weather cells","weather/"),("Vehicle observations","coverage")]:
+              rows=[v for k,v in c.items() if k.startswith(prefix)]
+              if not rows:
+                  print("*",label,"unavailable")
+                  continue
+              stamp=min(v[0] for v in rows)
+              print("*",sum(v[1] for v in rows),label.lower(),"published",stamp)
+          PY
