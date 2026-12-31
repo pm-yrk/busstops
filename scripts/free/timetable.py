@@ -26,7 +26,7 @@ def rows(z, name):
         yield from csv.DictReader(io.TextIOWrapper(raw, encoding='utf-8-sig', newline=''))
 
 
-def build(z, region):
+def build(z, region, boards):
     masks = defaultdict(int)
     if 'calendar.txt' in z.namelist():
         for row in rows(z, 'calendar'):
@@ -88,6 +88,9 @@ def build(z, region):
                 pack.clear()
             for name,records in sorted(grouped.items()):
                 ids=sorted({stop for _,_,items in records for _,stop,_ in items})
+                for stop in ids:
+                    entry=boards.setdefault(stop,[*stops[stop],set()])
+                    entry[-1].add((region,name))
                 pos={stop:i for i,stop in enumerate(ids)}
                 journeys=[[mask,head,[[pos[stop],at] for _,stop,at in items]] for mask,head,items in records]
                 body={'stops':[[stop,*stops[stop]] for stop in ids],'trips':journeys}
@@ -102,6 +105,7 @@ def build(z, region):
 def main():
     ROOT.mkdir(exist_ok=True)
     result={'format':2,'dates':[d.isoformat() for d in DATES],'source':'Bus Open Data Service, OGL v3.0','regions':{},'counts':{}}
+    boards={}
     for region in sys.argv[1:] or REGIONS:
         if region not in REGIONS: raise ValueError('Unknown region')
         url='https://data.bus-data.dft.gov.uk/timetable/download/gtfs-file/'+region+'/?api_key='+os.environ['BODS_API_KEY']
@@ -110,7 +114,7 @@ def main():
                 with urllib.request.urlopen(url,timeout=240) as response:
                     shutil.copyfileobj(response,f)
                 with zipfile.ZipFile(f) as z:
-                    result['regions'][region],result['counts'][region]=build(z,region)
+                    result['regions'][region],result['counts'][region]=build(z,region,boards)
         except Exception as e:
             print('::warning::'+region+' unavailable: '+type(e).__name__+' '+str(getattr(e,'code','')),flush=True)
             if region=='yorkshire': raise SystemExit('No Yorkshire feed; preserving previous deployment') from None
@@ -118,6 +122,15 @@ def main():
         raise SystemExit('Three-day horizon incomplete')
     if len(result['regions'])<len(sys.argv[1:] or REGIONS):
         print('::warning::Partial regional coverage')
+    buckets=defaultdict(dict)
+    for code,(name,lat,lon,lines) in boards.items():
+        buckets[sum(map(ord,code))%256][code]=[name,lat,lon,sorted(lines)]
+    (ROOT/'boards').mkdir(exist_ok=True)
+    for number,bucket in buckets.items():
+        packed=gzip.compress(json.dumps(bucket,separators=(',',':')).encode(),compresslevel=3,mtime=0)
+        if len(packed)>24000000: raise ValueError('Stop index too large')
+        (ROOT/'boards'/f'{number}.gz').write_bytes(packed)
+    result['stops']=len(boards)
     if len(list(ROOT.rglob('*.gz')))>19800: raise SystemExit('Free file limit guard')
     (ROOT/'routes.json').write_text(json.dumps(result,separators=(',',':')))
     (ROOT/'_headers').write_text('/*\n  Access-Control-Allow-Origin: *\n  Cache-Control: no-cache\n')
