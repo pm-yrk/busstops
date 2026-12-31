@@ -24,7 +24,7 @@ jobs:
       - name: Build public route files and verify service dates
         env:
           BODS_API_KEY: ${{ secrets.BODS_API_KEY }}
-        run: python3 scripts/free/timetable.py yorkshire
+        run: python3 scripts/free/timetable.py
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
