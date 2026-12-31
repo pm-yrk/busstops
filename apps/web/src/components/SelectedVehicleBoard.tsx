@@ -1,3 +1,5 @@
+import { free } from "../lib/free-data.js";
+import { FreeVehicle } from "../components/FreeBoards.js";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import type { VehicleDetailResponse } from "@busstops/contracts";
@@ -39,6 +41,7 @@ export function SelectedVehicleBoard({ vehicleRef, bounds, onClose }: SelectedVe
   const now = useTicker(10_000);
 
   useEffect(() => {
+    if (free) return;
     const controller = new AbortController();
     apiClient
       .vehicle(vehicleRef, bounds, controller.signal)
@@ -79,9 +82,12 @@ export function SelectedVehicleBoard({ vehicleRef, bounds, onClose }: SelectedVe
         ×
       </button>
 
+      {free && <FreeVehicle id={vehicleRef} bounds={bounds} compact />}
       {error !== null && <p className="selected-vehicle__error">{error}</p>}
 
-      {error === null && response === null && <LoadingBus label="Loading this bus" compact />}
+      {!free && error === null && response === null && (
+        <LoadingBus label="Loading this bus" compact />
+      )}
 
       {data && vehicle && (
         <>

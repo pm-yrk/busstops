@@ -171,7 +171,11 @@ export function MapView({
      * Nothing is drawn in the top left at any width.
      */
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-left");
-    map.on("error", () => setFailed(true));
+    // Intermittent glyph and individual tile failures do not invalidate the map.
+    const deadline = setTimeout(() => {
+      if (!map.isStyleLoaded()) setFailed(true);
+    }, 15000);
+    map.once("load", () => clearTimeout(deadline));
 
     map.on("moveend", () => {
       const view = map.getBounds();
@@ -260,6 +264,7 @@ export function MapView({
     (globalThis as { __busstopsMap?: MapLibreMap }).__busstopsMap = map;
 
     return () => {
+      clearTimeout(deadline);
       map.remove();
       mapRef.current = null;
       delete (globalThis as { __busstopsMap?: MapLibreMap }).__busstopsMap;
@@ -305,10 +310,44 @@ export function MapView({
 
   if (failed) {
     return (
-      <div className="map-view map-view--unavailable" role="status">
-        <p className="muted small">
-          The map could not be loaded. The list below has the same stops and buses.
+      <div className="map-view map-view--positions">
+        <p className="muted small" role="status">
+          Street tiles unavailable · Reported positions · North ↑
         </p>
+        <div className="map-grid">
+          {showStops &&
+            stops.map((s) => (
+              <button
+                key={s.atcoCode}
+                className="grid-stop"
+                aria-label={s.name}
+                onClick={() => onSelectStop?.(s.atcoCode)}
+                style={{
+                  left:
+                    ((s.coordinate.lon - bounds.west) / (bounds.east - bounds.west)) * 100 + "%",
+                  top:
+                    ((bounds.north - s.coordinate.lat) / (bounds.north - bounds.south)) * 100 + "%",
+                }}
+              />
+            ))}
+          {showVehicles &&
+            vehicles.map((v) => (
+              <button
+                key={v.vehicleRef}
+                className="grid-bus"
+                aria-label={(v.routePublicName ?? "Bus") + " to " + v.destinationName}
+                onClick={() => onSelectVehicle?.(v.vehicleRef)}
+                style={{
+                  left:
+                    ((v.coordinate.lon - bounds.west) / (bounds.east - bounds.west)) * 100 + "%",
+                  top:
+                    ((bounds.north - v.coordinate.lat) / (bounds.north - bounds.south)) * 100 + "%",
+                }}
+              >
+                {v.routePublicName ?? "•"}
+              </button>
+            ))}
+        </div>
       </div>
     );
   }

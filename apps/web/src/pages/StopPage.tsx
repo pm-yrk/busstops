@@ -1,3 +1,5 @@
+import { free } from "../lib/free-data.js";
+import { FreeStop } from "../components/FreeBoards.js";
 import { useCallback, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import type { SearchResponse, StopDeparturesResponse } from "@busstops/contracts";
@@ -50,7 +52,7 @@ export function StopPage() {
   } = useFetch<StopDeparturesResponse>(fetcher, {
     timeoutMs: LOADING_TIMEOUT_MS,
     refreshMs: REFRESH_INTERVAL_MS,
-    enabled: stopId.length > 0,
+    enabled: !free && stopId.length > 0,
   });
 
   const now = useTicker();
@@ -123,6 +125,12 @@ export function StopPage() {
     });
   }, [stop]);
 
+  if (free)
+    return (
+      <article className="page">
+        <FreeStop key={stopId} code={stopId} />
+      </article>
+    );
   if (loading && !response) {
     return (
       <div className="page">

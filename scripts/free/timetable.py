@@ -57,7 +57,8 @@ def build(z, region, boards):
                 t=r[ai] or r[di]
                 if not t: continue
                 h,m,s=map(int,t.split(':'))
-                files[sum(trips[r[ti]][0].encode())%64].write(json.dumps([r[ti],int(r[seq]),r[si],3600*h+60*m+s],separators=(',',':'))+'\n')
+                dh,dm,ds=map(int,(r[di] or t).split(":"))
+                files[sum(trips[r[ti]][0].encode())%64].write(json.dumps([r[ti],int(r[seq]),r[si],3600*h+60*m+s,3600*dh+60*dm+ds],separators=(',',':'))+'\n')
         index={}
         counts=[0]*len(DATES)
         directory=ROOT/region
@@ -66,8 +67,8 @@ def build(z, region, boards):
             f.seek(0)
             times=defaultdict(list)
             for line in f:
-                tid,seq,stop,at=json.loads(line)
-                times[tid].append((seq,stop,at))
+                tid,seq,stop,at,leave=json.loads(line)
+                times[tid].append((seq,stop,at,leave))
             f.close()
             grouped=defaultdict(list)
             for tid,items in times.items():
@@ -87,12 +88,12 @@ def build(z, region, boards):
                 for route in pack: index[route]=filename
                 pack.clear()
             for name,records in sorted(grouped.items()):
-                ids=sorted({stop for _,_,items in records for _,stop,_ in items})
+                ids=sorted({stop for _,_,items in records for _,stop,_,_ in items})
                 for stop in ids:
                     entry=boards.setdefault(stop,[*stops[stop],set()])
                     entry[-1].add((region,name))
                 pos={stop:i for i,stop in enumerate(ids)}
-                journeys=[[mask,head,[[pos[stop],at] for _,stop,at in items]] for mask,head,items in records]
+                journeys=[[mask,head,[[pos[stop],at,leave] for _,stop,at,leave in items]] for mask,head,items in records]
                 body={'stops':[[stop,*stops[stop]] for stop in ids],'trips':journeys}
                 pack[name]=body
                 if len(pack)>=3 or len(journeys)>2500: flush()

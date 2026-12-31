@@ -1,3 +1,5 @@
+import { free } from "../lib/free-data.js";
+import { FreeVehicle } from "../components/FreeBoards.js";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import type { VehicleDetailResponse } from "@busstops/contracts";
@@ -67,7 +69,7 @@ export function VehiclePage() {
   } = useFetch<VehicleDetailResponse>(fetcher, {
     timeoutMs: LOADING_TIMEOUT_MS,
     refreshMs: REFRESH_INTERVAL_MS,
-    enabled: vehicleRef.length > 0 && bbox !== null,
+    enabled: !free && vehicleRef.length > 0 && bbox !== null,
   });
 
   const now = useTicker();
@@ -242,6 +244,12 @@ export function VehiclePage() {
     );
   }
 
+  if (free)
+    return (
+      <article className="page">
+        <FreeVehicle key={vehicleRef} id={vehicleRef} bounds={bbox} />
+      </article>
+    );
   if (loading && !response) {
     return <LoadingBus label="Loading bus" timedOut={timedOut} />;
   }

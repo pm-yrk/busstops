@@ -69,6 +69,10 @@ const mapOrigin = mapUrlArg ? toOrigin(mapUrlArg, "Map origin") : null;
  * Mirrors apps/worker/src/security.ts. The Worker hardens its own responses; this covers the
  * pages people actually load, which the Worker never touches.
  */
+const staticOrigins =
+  process.env.VITE_FREE_DATA === "true"
+    ? " https://timetable.busstops.pages.dev https://conditions.busstops.pages.dev"
+    : "";
 const csp = [
   "default-src 'self'",
   "base-uri 'self'",
@@ -81,7 +85,7 @@ const csp = [
   `img-src 'self' data: blob:${mapOrigin ? ` ${mapOrigin}` : ""}`,
   // Cross-origin permissions, each naming an exact host: the API this build was compiled
   // against, and the tile host the map style pulls from.
-  `connect-src 'self' ${apiOrigin}${mapOrigin ? ` ${mapOrigin}` : ""}`,
+  `connect-src 'self' ${apiOrigin}${staticOrigins}${mapOrigin ? ` ${mapOrigin}` : ""}`,
   "font-src 'self' data:",
   // MapLibre runs its tile parsing in a worker it creates from a blob, so blob: is required for
   // the map to start at all rather than being a convenience.

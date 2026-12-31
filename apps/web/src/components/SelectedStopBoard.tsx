@@ -1,3 +1,5 @@
+import { free } from "../lib/free-data.js";
+import { FreeStop } from "../components/FreeBoards.js";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { StopDeparturesResponse } from "@busstops/contracts";
@@ -109,6 +111,7 @@ export function SelectedStopBoard({ atcoCode, onClose, onResolved }: SelectedSto
   }, [onResolved]);
 
   useEffect(() => {
+    if (free) return;
     const controller = new AbortController();
 
     apiClient
@@ -157,9 +160,10 @@ export function SelectedStopBoard({ atcoCode, onClose, onResolved }: SelectedSto
         ×
       </button>
 
+      {free && <FreeStop code={atcoCode} compact />}
       {error !== null && <p className="selected-stop__error">{error}</p>}
 
-      {error === null && response === null && (
+      {!free && error === null && response === null && (
         <LoadingBus label="Loading arrivals for this stop" compact />
       )}
 

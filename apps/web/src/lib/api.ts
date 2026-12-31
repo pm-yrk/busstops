@@ -1,3 +1,4 @@
+import { free, freeMap, notices } from "./free-data.js";
 import {
   AnalyticsResponseSchema,
   CongestionResponseSchema,
@@ -262,6 +263,21 @@ export class ApiClient {
     const bboxParam = [bbox.west, bbox.south, bbox.east, bbox.north]
       .map((v) => v.toFixed(5))
       .join(",");
+    if (free)
+      return freeMap(
+        bbox,
+        this.request<MapResponse>(
+          "/v1/map?bbox=" +
+            encodeURIComponent(bboxParam) +
+            "&zoom=" +
+            Math.round(zoom) +
+            "&layer=vehicles",
+          signal,
+          MapResponseSchema,
+          { retries: 0, timeoutMs: 9000 },
+        ),
+        signal,
+      );
     return this.request<MapResponse>(
       `/v1/map?bbox=${encodeURIComponent(bboxParam)}&zoom=${Math.round(zoom)}`,
       signal,
@@ -389,6 +405,7 @@ export class ApiClient {
   }
 
   disruptions(signal?: AbortSignal): Promise<DisruptionsResponse> {
+    if (free) return notices(signal);
     return this.request<DisruptionsResponse>("/v1/disruptions", signal, DisruptionsResponseSchema);
   }
 

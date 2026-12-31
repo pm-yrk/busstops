@@ -41,7 +41,7 @@ const DEFAULT_VIEW: Bounds = {
   north: 53.825,
 };
 
-const REFRESH_INTERVAL_MS = 20_000;
+const REFRESH_INTERVAL_MS = 45_000;
 
 type LayerKey = "stops" | "vehicles";
 
@@ -199,7 +199,8 @@ export function LiveMapPage() {
 
   const stops = response?.data.stops ?? [];
   const vehicles = response?.data.vehicles ?? [];
-  const livePositionsPaused = stops.length > 0 && stops.every((stop) => !stop.hasLiveCoverage);
+  const livePositionsPaused =
+    vehicles.length === 0 && stops.length > 0 && stops.every((stop) => !stop.hasLiveCoverage);
 
   return (
     <div className="live-map">

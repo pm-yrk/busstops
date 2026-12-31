@@ -191,3 +191,44 @@
 .maplibregl-ctrl-attrib {
   font-size: var(--font-size-micro);
 }
+
+.map-view--positions {
+  padding: 0 1rem 1rem;
+  display: flex;
+  flex-direction: column;
+}
+.map-grid {
+  position: relative;
+  flex: 1;
+  background:
+    linear-gradient(#d1dedc 1px, transparent 1px),
+    linear-gradient(90deg, #d1dedc 1px, transparent 1px), #eff5f1;
+  background-size: 10% 10%;
+}
+.grid-stop,
+.grid-bus {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  cursor: pointer;
+  border-radius: 5px;
+  border: 1px solid white;
+}
+.grid-stop {
+  background: #66847b;
+  width: 7px;
+  height: 7px;
+  padding: 0;
+}
+.grid-bus {
+  background: #194e44;
+  color: white;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 3px 5px;
+}
+.grid-bus:hover,
+.grid-bus:focus,
+.grid-stop:focus {
+  z-index: 2;
+  background: #7c3827;
+}

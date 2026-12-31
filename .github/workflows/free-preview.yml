@@ -1,0 +1,43 @@
+name: Publish free Bus Stops preview
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/free-preview.yml
+      - scripts/free/tiles.py
+      - apps/web/src/lib/free-data.ts
+      - apps/web/src/components/FreeBoards.tsx
+permissions:
+  contents: read
+concurrency:
+  group: free-preview
+  cancel-in-progress: true
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      VITE_API_URL: https://busstops-api-preview.paulmurrin13.workers.dev
+      VITE_FREE_DATA: "true"
+      VITE_MAP_STYLE_URL: https://tiles.openfreemap.org/styles/liberty
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build the preview without changing Worker bindings
+        run: |
+          npm run build --workspace @busstops/web
+          node scripts/generate-headers.mjs apps/web/dist "$VITE_API_URL" https://tiles.openfreemap.org
+          grep -q 'https://timetable.busstops.pages.dev' apps/web/dist/_headers
+          python3 scripts/free/tiles.py
+          curl -fsS --retry 2 https://timetable.busstops.pages.dev/routes.json | python3 -c 'import sys,json; assert "X6" in json.load(sys.stdin)["regions"]["yorkshire"]'
+      - name: Publish static assets only
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx --no-install wrangler pages deploy apps/web/dist --project-name busstops --branch preview --commit-dirty=true
