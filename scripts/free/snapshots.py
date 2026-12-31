@@ -1,5 +1,6 @@
 """Seed the weather grid and export only public, derived products."""
 import json
+from datetime import datetime, timezone
 import os
 import re
 import sqlite3
@@ -40,13 +41,34 @@ elif sys.argv[1]=='export':
         path.write_text(json.dumps({'publishedAt':stamp,'records':records},separators=(',',':')))
         if path.stat().st_size>24000000: raise ValueError('Oversized snapshot')
         index[dataset]=[stamp,len(records)]
+    # Aggregate the actual sample. R2 road geometry is unavailable, so no
+    # road-speed, delay or incident estimates can be inferred from it.
+    observations=[]
+    for (body,) in db.execute("SELECT body FROM objects WHERE key LIKE 'data/intelligence/observations/%.jsonl'"):
+        observations.extend(json.loads(line) for line in body.splitlines() if line)
+    if observations:
+        stamp=datetime.now(timezone.utc).isoformat()
+        summary={'publishedAt':stamp,'source':'Bus Open Data Service, OGL v3.0',
+                 'scope':'Sampled partitions only','observations':len(observations),
+                 'vehicles':len({r['vehicleRef'] for r in observations}),
+                 'lines':len({(r.get('operatorRef'),r['lineRef']) for r in observations if r.get('lineRef')}),
+                 'operators':len({r['operatorRef'] for r in observations if r.get('operatorRef')}),
+                 'first':min(r['observedAt'] for r in observations),
+                 'last':max(r['observedAt'] for r in observations)}
+        (root/'coverage.json').write_text(json.dumps(summary))
+        index['coverage']=[stamp,len(observations)]
+        print('Coverage:',summary)
+    else: print('::warning::No new vehicle observations in this sample')
     if not index: raise SystemExit('No public data')
+    for prefix in ['weather/','disruptions/']:
+        if not any(k.startswith(prefix) for k in index):
+            print('::warning::Missing upstream coverage for '+prefix)
+    # No raw observation, subscriber table or database goes to Pages or cache.
+    db.close()
+    Path(os.environ['BUSSTOPS_RUNNER_DB']).unlink()
+
     (root/'index.json').write_text(json.dumps(index))
     (root/'_headers').write_text('/*\n  Access-Control-Allow-Origin: *\n  Cache-Control: no-cache\n')
     for p in Path('.').glob('*-report.json'):
         print(p.name,json.loads(p.read_text()).get('outcome'))
     print('Exported',len(index),'public datasets')
-    # Only the latest collection is needed to form the next settled analytics window.
-    db.execute("DELETE FROM objects WHERE key NOT IN (SELECT json_extract(body,'$.objectKey') FROM objects WHERE key='manifests/intelligence/observations/current.json') AND key!='manifests/intelligence/observations/current.json'")
-    db.commit()
-    db.execute('VACUUM')
