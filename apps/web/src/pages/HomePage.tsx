@@ -1,3 +1,4 @@
+import { free } from "../lib/free-data.js";
 import { Link } from "react-router-dom";
 import { Wordmark } from "../components/Wordmark.js";
 import { PixelStreetScene } from "../components/pixel/PixelStreetScene.js";
@@ -68,33 +69,31 @@ export function HomePage() {
           live arrival predictions at every stop, which is the thing a passenger actually wanted.
         */}
         <p className="home__lede">
-          Live vehicle positions, real arrivals and the reasoning behind them, across England
-          outside London. In London it is the other way round: Transport for London publishes when
-          each bus will arrive rather than where it is now, so there are live arrivals at the stops
-          and no buses on the map — and the map says so instead of looking empty.
+          {free
+            ? "Track reported bus positions outside London. Check published UK timetables and see which stops a route usually serves. Holiday schedules can be incomplete."
+            : "Live vehicle positions and arrival information across England."}
         </p>
 
         <div className="grid-cards">
           <article className="surface home__card">
             <h3>Where the bus actually is</h3>
             <p className="muted">
-              See the vehicle on the map with the age of its last position, its delay against the
-              timetable, and its next stops. When we are unsure, we say so instead of guessing.
+              See the age of the last reported position. Select a bus to check its route and
+              possible next stops.
             </p>
           </article>
           <article className="surface home__card">
             <h3>Which stop to use</h3>
             <p className="muted">
-              The nearest stop is not always the fastest. The journey planner compares candidates
-              and explains why the recommended one wins, with a range rather than false precision.
+              Find nearby stops and compare direct services using the published timetable and
+              estimated walking time.
             </p>
           </article>
           <article className="surface home__card">
             <h3>When something goes wrong</h3>
             <p className="muted">
-              <strong>Bus Stopped?</strong> gathers what is actually known — the last reliable
-              position, whether other buses nearby are moving, and any official notice — and lists
-              candidates rather than picking a reason. Where it knows nothing, it says that.
+              Check the latest published disruption notices from operators and authorities. Each
+              update shows when it was collected.
             </p>
           </article>
         </div>

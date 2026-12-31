@@ -1,3 +1,4 @@
+import { free } from "../lib/free-data.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { SearchResult } from "@busstops/contracts";
@@ -160,8 +161,9 @@ export function SearchPage() {
     <div className="page search-page">
       <h1>Search</h1>
       <p className="muted">
-        Search for a stop, route, operator or place. Stop codes work too — try the number printed on
-        the pole.
+        {free
+          ? "Search by stop name or ATCO code. Nearby searches use your location on this device."
+          : "Search for a stop, route, operator or place. Stop codes work too — try the number printed on the pole."}
       </p>
 
       <form
@@ -173,14 +175,14 @@ export function SearchPage() {
         }}
       >
         <label htmlFor="search-input" className="search-page__label">
-          Search stops, routes, operators and places
+          {free ? "Search by stop name or code" : "Search stops, routes, operators and places"}
         </label>
         <input
           id="search-input"
           type="search"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Leeds City Bus Station, 72, 450010001"
+          placeholder={free ? "Leeds City Bus Station" : "Leeds City Bus Station, 72, 450010001"}
           autoComplete="off"
           enterKeyHint="search"
         />
@@ -225,7 +227,11 @@ export function SearchPage() {
             <EmptyState
               art="shelter"
               title="Nothing matched that search"
-              description="Try a shorter search, a stop code, or a route number. Coverage is England-wide, so a place name usually works."
+              description={
+                free
+                  ? "Try a shorter name or the code on the bus stop."
+                  : "Try a shorter search, a stop code, or a route number. Coverage is England-wide, so a place name usually works."
+              }
             />
           ) : (
             <ul className="search-page__results">

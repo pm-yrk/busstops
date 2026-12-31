@@ -314,7 +314,9 @@ function JourneyOptionCard({
         <div className="journey-option__head">
           <StateLozenge tone="info">{rankingLabel}</StateLozenge>
           <p className="journey-option__arrival">
-            Arrive between {clockLabel(option.arrivalLowSeconds, serviceDate)} and{" "}
+            {option.arrivalLowSeconds === option.arrivalHighSeconds
+              ? "Scheduled arrival "
+              : "Arrive between " + clockLabel(option.arrivalLowSeconds, serviceDate) + " and "}
             {clockLabel(option.arrivalHighSeconds, serviceDate)}
           </p>
           <ConfidenceChip confidence={option.confidence} />

@@ -1,3 +1,4 @@
+import { free } from "../lib/free-data.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { MAP_QUERY_LIMITS, type MapResponse } from "@busstops/contracts";
@@ -193,6 +194,8 @@ export function LiveMapPage() {
   };
 
   const observedAgeSeconds = useMemo(() => {
+    if (free && response?.data.vehicles.length)
+      return Math.max(0, (now.getTime() - Date.parse(response.meta.generatedAt)) / 1000);
     if (!response?.meta.observedAt) return null;
     return Math.max(0, (now.getTime() - new Date(response.meta.observedAt).getTime()) / 1000);
   }, [response, now]);
@@ -200,7 +203,10 @@ export function LiveMapPage() {
   const stops = response?.data.stops ?? [];
   const vehicles = response?.data.vehicles ?? [];
   const livePositionsPaused =
-    vehicles.length === 0 && stops.length > 0 && stops.every((stop) => !stop.hasLiveCoverage);
+    !free &&
+    vehicles.length === 0 &&
+    stops.length > 0 &&
+    stops.every((stop) => !stop.hasLiveCoverage);
 
   return (
     <div className="live-map">
@@ -240,6 +246,7 @@ export function LiveMapPage() {
 
         {response && (
           <p className="live-map__freshness small">
+            {free && vehicles.length > 0 ? "Bus feed checked · " : null}
             <DataAge seconds={observedAgeSeconds} />
           </p>
         )}

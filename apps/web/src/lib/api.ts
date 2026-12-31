@@ -1,3 +1,4 @@
+import { direct, localSearch } from "./free-search.js";
 import { free, freeMap, notices } from "./free-data.js";
 import {
   AnalyticsResponseSchema,
@@ -313,6 +314,7 @@ export class ApiClient {
     near?: { lat: number; lon: number },
     signal?: AbortSignal,
   ): Promise<SearchResponse> {
+    if (free) return localSearch(query, near, 800, signal);
     const params = new URLSearchParams({ q: query });
     if (near) {
       params.set("lat", near.lat.toFixed(5));
@@ -330,6 +332,7 @@ export class ApiClient {
     radiusMetres = 800,
     signal?: AbortSignal,
   ): Promise<SearchResponse> {
+    if (free) return localSearch("", coordinate, radiusMetres, signal);
     const params = new URLSearchParams({
       lat: coordinate.lat.toFixed(5),
       lon: coordinate.lon.toFixed(5),
@@ -387,6 +390,7 @@ export class ApiClient {
     options: { departAtSeconds?: number; serviceDate?: string } = {},
     signal?: AbortSignal,
   ): Promise<JourneyPlanResponse> {
+    if (free) return direct(origin, destination);
     const params = new URLSearchParams({
       fromLat: origin.lat.toFixed(5),
       fromLon: origin.lon.toFixed(5),

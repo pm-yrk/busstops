@@ -27,3 +27,17 @@ with concurrent.futures.ThreadPoolExecutor(6) as pool:
     count=sum(pool.map(check,index.items()))
     print('Public stops',count)
     if count<100000: raise SystemExit('Incomplete stop coverage')
+
+# Search runs on the passenger's device. Coordinates stay on the device for nearby lookups.
+import gzip
+with gzip.open(out/'directory.gz','wt',encoding='utf-8',compresslevel=4) as directory:
+    directory.write("[")
+    first=True
+    for tile in sorted((out/'tiles').glob('*.json')):
+        for stop in json.loads(tile.read_text()):
+            c=stop['coordinate']
+            if not first: directory.write(",")
+            first=False
+            directory.write(json.dumps([stop['atcoCode'],stop['name'],stop.get('indicator',''),round(c['lat'],5),round(c['lon'],5)],separators=(',',':'),ensure_ascii=False))
+    directory.write(']')
+if (out/'directory.gz').stat().st_size>24000000: raise SystemExit('Search directory too large')

@@ -134,7 +134,14 @@ export async function notices(signal?: AbortSignal): Promise<DisruptionsResponse
     },
     data: {
       official: records,
-      sourcesQueried: [],
+      sourcesQueried: [...new Set(records.map((r) => (r as { source: string }).source))].map(
+        (source) => ({
+          source,
+          outcome: "ok",
+          records: records.filter((r) => (r as { source: string }).source === source).length,
+          queriedAt: publishedAt,
+        }),
+      ),
       officialCollectedAt: publishedAt,
       byDelayBurden: [],
       byAbnormality: [],
