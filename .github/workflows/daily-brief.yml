@@ -7,9 +7,7 @@ name: Daily Brief
 # are the product, and email is a delivery mechanism for them.
 
 on:
-  schedule:
-    # 05:40 UTC, ahead of the earliest 07:00 local delivery window in either BST or GMT.
-    - cron: "40 5 * * *"
+  # Legacy R2 path. Automatic builds use free-snapshots and free-timetable.
   workflow_dispatch:
 
 permissions:

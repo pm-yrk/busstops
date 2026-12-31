@@ -1,0 +1,84 @@
+name: Free bus snapshots
+on:
+  schedule:
+    - cron: "23 */3 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/free-snapshots.yml
+      - scripts/free/snapshots.py
+      - packages/pipeline-core/src/runner-store.ts
+permissions:
+  contents: read
+concurrency:
+  group: free-bus-snapshots
+  cancel-in-progress: false
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      BUSSTOPS_RUNNER_DB: /tmp/observations.sqlite
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+      - uses: actions/cache/restore@v4
+        with:
+          path: /tmp/window.gpg
+          key: observation-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: observation-v1-
+      - name: Load previous observation window
+        env:
+          CACHE_KEY: ${{ secrets.VEHICLE_SALT_SECRET }}
+        run: |
+          test -n "$CACHE_KEY"
+          if test -f /tmp/window.gpg; then
+            if ! gpg --quiet --batch --pinentry-mode loopback --passphrase-fd 0 -o "$BUSSTOPS_RUNNER_DB" -d /tmp/window.gpg <<< "$CACHE_KEY"; then
+              rm -f "$BUSSTOPS_RUNNER_DB"
+              echo "::warning::No readable prior window. Collecting a new one."
+            fi
+          fi
+          python3 scripts/free/snapshots.py seed
+      - name: Public notices
+        env:
+          BODS_API_KEY: ${{ secrets.BODS_API_KEY }}
+          TFL_APP_KEY: ${{ secrets.TFL_APP_KEY }}
+        run: npx --no-install tsx pipelines/disruptions/run-collect.ts
+      - name: Stop weather
+        env:
+          WEATHER_REFRESH_MINUTES: "180"
+        run: npx --no-install tsx pipelines/weather/run-collect.ts
+      - name: Collect bounded observations
+        env:
+          BODS_API_KEY: ${{ secrets.BODS_API_KEY }}
+          VEHICLE_SALT_SECRET: ${{ secrets.VEHICLE_SALT_SECRET }}
+          MAX_PARTITIONS_PER_RUN: "6"
+          COLLECTION_PASSES: "3"
+          COLLECTION_BUDGET_MS: "160000"
+        run: npx --no-install tsx pipelines/live-collection/run-collect.ts
+      - name: Aggregate the settled window and build a snapshot without sending mail
+        run: |
+          npx --no-install tsx pipelines/analytics-batch/run-batch.ts
+          npx --no-install tsx pipelines/daily-brief/run-brief.ts
+          python3 scripts/free/snapshots.py export
+      - name: Bound and encrypt the next window
+        env:
+          CACHE_KEY: ${{ secrets.VEHICLE_SALT_SECRET }}
+        run: |
+          gpg --quiet --batch --yes --pinentry-mode loopback --passphrase-fd 0 --symmetric -o /tmp/window.gpg "$BUSSTOPS_RUNNER_DB" <<< "$CACHE_KEY"
+          test "$(stat -c %s /tmp/window.gpg)" -le 8000000
+      - uses: actions/cache/save@v4
+        with:
+          path: /tmp/window.gpg
+          key: observation-v1-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Deploy public summaries only
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx --no-install wrangler pages deploy public-data --project-name busstops --branch conditions --commit-dirty=true

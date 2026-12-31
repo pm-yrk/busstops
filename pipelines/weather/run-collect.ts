@@ -11,8 +11,9 @@
  * configuration disappears into a wall of red runs; the gap is more useful reported than fatal.
  */
 
+import { pipelineStore } from "@busstops/pipeline-core/src/runner-store.js";
 import { writeFileSync } from "node:fs";
-import { r2StoreFromEnv, positiveNumberFromEnv, annotateReport } from "@busstops/pipeline-core";
+import { positiveNumberFromEnv, annotateReport } from "@busstops/pipeline-core";
 import { collectStopWeather } from "./src/index.js";
 
 /** Must match the workflow's cron. Passed in so the budget check is against the real interval. */
@@ -25,7 +26,7 @@ async function main(): Promise<number> {
     refreshMinutes: REFRESH_MINUTES,
   };
 
-  const storage = r2StoreFromEnv(process.env);
+  const storage = pipelineStore(process.env);
   if (!storage.ok) {
     report.outcome = "storage_not_configured";
     report.missing = storage.missing;

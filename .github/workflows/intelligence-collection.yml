@@ -16,8 +16,7 @@ name: Intelligence — bounded live collection
 # metered and this cadence needs revisiting.
 
 on:
-  schedule:
-    - cron: "*/30 * * * *"
+  # Legacy R2 path. Automatic builds use free-snapshots and free-timetable.
   workflow_dispatch:
 
 permissions:

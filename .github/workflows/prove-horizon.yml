@@ -8,6 +8,7 @@ name: Prove the departure horizon
 # it exists so that question never again requires a rebuild to answer.
 
 on:
+  # Legacy R2 path. Automatic builds use free-snapshots and free-timetable.
   workflow_dispatch:
     inputs:
       bucket:
@@ -27,17 +28,6 @@ on:
         # warning nobody reads. The two numbers have to move together, and this is the one that is
         # cheap to move: the refresh's horizon is bounded by R2's account-wide allowance.
         default: "3"
-  schedule:
-    # After each refresh, so a refresh that silently did nothing is visible rather than inferred.
-    #
-    # The 06:12 firing did not happen at all on 14 October — GitHub drops scheduled events under
-    # load — and a proof that does not run is indistinguishable from a horizon that is fine. Each
-    # of these sits roughly an hour after one of the refresh's three crons. It writes nothing, so
-    # running it three times is free in every sense that matters.
-    - cron: "12 6 * * *"
-    - cron: "21 13 * * *"
-    - cron: "31 20 * * *"
-
 permissions:
   contents: read
 

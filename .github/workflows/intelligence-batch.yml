@@ -5,13 +5,8 @@ name: Intelligence — analytics batch and retention
 # (docs/06_DATA_MODEL.md "Retention classes", docs/13_FREE_TIER_RULES.md).
 
 on:
-  schedule:
-    - cron: "10 * * * *"
+  # Legacy R2 path. Automatic builds use free-snapshots and free-timetable.
   workflow_dispatch:
-  workflow_run:
-    workflows: ["Intelligence — bounded live collection"]
-    branches: [main]
-    types: [completed]
 
 permissions:
   contents: read

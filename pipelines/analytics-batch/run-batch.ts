@@ -7,12 +7,12 @@
  * this one: raw expiry must not be able to fail because an analytics stage did.
  */
 
+import { pipelineStore } from "@busstops/pipeline-core/src/runner-store.js";
 import { writeFileSync } from "node:fs";
 import type { Operator, ServiceRoute, VehicleObservation } from "@busstops/contracts";
 import {
   ArtifactStore,
   annotateReport,
-  r2StoreFromEnv,
   R2_OPTIONAL_PUBLISH_LIMIT_BYTES,
   type ObjectStore,
   numberFromEnv,
@@ -36,7 +36,7 @@ async function main(): Promise<number> {
   const startedAt = new Date();
   const report: Record<string, unknown> = { startedAt: startedAt.toISOString() };
 
-  const storeResult = r2StoreFromEnv(process.env);
+  const storeResult = pipelineStore(process.env);
   if (!storeResult.ok) {
     report.outcome = "not_configured";
     report.missing = storeResult.missing;

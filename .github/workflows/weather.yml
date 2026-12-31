@@ -16,8 +16,7 @@ name: Weather — what it is like at the stop
 # carries it and the stop page prints it.
 
 on:
-  schedule:
-    - cron: "*/30 * * * *"
+  # Legacy R2 path. Automatic builds use free-snapshots and free-timetable.
   workflow_dispatch:
 
 permissions:

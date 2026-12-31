@@ -8,12 +8,12 @@
  * running and the gap stays visible instead of the job quietly disappearing.
  */
 
+import { pipelineStore } from "@busstops/pipeline-core/src/runner-store.js";
 import { writeFileSync } from "node:fs";
 import { BODS_MINIMUM_REQUEST_INTERVAL_MS } from "@busstops/contracts";
 import {
   ArtifactStore,
   annotateReport,
-  r2StoreFromEnv,
   numberFromEnv,
   positiveNumberFromEnv,
 } from "@busstops/pipeline-core";
@@ -113,7 +113,7 @@ async function main(): Promise<number> {
     return result.plan.suspended ? 0 : 1;
   }
 
-  const storeResult = r2StoreFromEnv(process.env);
+  const storeResult = pipelineStore(process.env);
   if (!storeResult.ok) {
     report.outcome = "not_configured";
     report.missing = storeResult.missing;

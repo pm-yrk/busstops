@@ -23,22 +23,7 @@ name: Preview departures — daily refresh
 # nothing. The run then proves what it published by reading the bucket back.
 
 on:
-  schedule:
-    # Three times a day, because once was not reliable.
-    #
-    # Measured on 14 October, the first day the schedules worked: this job's 04:37 cron fired at
-    # 09:41 — five hours late — and `prove-horizon`'s 06:12 cron did not fire at all. GitHub delays
-    # scheduled events under load and drops them outright, and it says so. A once-daily job that
-    # keeps the departure horizon alive therefore has a single point of failure per day, and a
-    # dropped firing costs England a day of departures.
-    #
-    # Three chances cost nothing and fix that. The refresh republishes the same service dates at
-    # the version already live, so running it again is idempotent — no new objects, no storage
-    # growth — and Actions minutes are free on a public repository. Minutes are deliberately odd
-    # and off the hour, which is where the delays bunch.
-    - cron: "37 4 * * *"
-    - cron: "43 11 * * *"
-    - cron: "53 18 * * *"
+  # Legacy R2 path. Automatic builds use free-snapshots and free-timetable.
   workflow_dispatch:
     inputs:
       horizon_days:

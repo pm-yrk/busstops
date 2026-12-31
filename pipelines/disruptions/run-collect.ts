@@ -11,8 +11,9 @@
  * yesterday's notices on screen until something went wrong again.
  */
 
+import { pipelineStore } from "@busstops/pipeline-core/src/runner-store.js";
 import { writeFileSync } from "node:fs";
-import { ArtifactStore, annotateReport, r2StoreFromEnv } from "@busstops/pipeline-core";
+import { ArtifactStore, annotateReport } from "@busstops/pipeline-core";
 import { collectDisruptions } from "./src/index.js";
 
 const DATASET = "disruptions/notices";
@@ -57,7 +58,7 @@ async function main(): Promise<number> {
     return 1;
   }
 
-  const storage = r2StoreFromEnv(process.env);
+  const storage = pipelineStore(process.env);
   if (!storage.ok) {
     // Exit zero: a schedule that crashes on missing configuration disappears from view, and the
     // gap is more useful reported than fatal.

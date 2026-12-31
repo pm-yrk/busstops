@@ -16,8 +16,7 @@ name: Disruptions — official notices
 # Actions minutes are free and unmetered for public repositories.
 
 on:
-  schedule:
-    - cron: "*/10 * * * *"
+  # Legacy R2 path. Automatic builds use free-snapshots and free-timetable.
   workflow_dispatch:
 
 permissions:

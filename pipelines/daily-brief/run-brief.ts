@@ -7,16 +7,11 @@
  * the snapshot is still built and published: the browser Daily Brief must work without email.
  */
 
+import { pipelineStore } from "@busstops/pipeline-core/src/runner-store.js";
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import type { DailyBriefSendRecord, Incident, Recipient } from "@busstops/contracts";
-import {
-  ArtifactStore,
-  r2StoreFromEnv,
-  londonParts,
-  serviceDate,
-  numberFromEnv,
-} from "@busstops/pipeline-core";
+import { ArtifactStore, londonParts, serviceDate, numberFromEnv } from "@busstops/pipeline-core";
 import { classify } from "@busstops/governor";
 import { buildSnapshot } from "@busstops/daily-brief";
 import { providerFromEnv } from "./src/email-provider.js";
@@ -31,7 +26,7 @@ async function main(): Promise<number> {
   const now = new Date();
   const report: Record<string, unknown> = { startedAt: now.toISOString() };
 
-  const storeResult = r2StoreFromEnv(process.env);
+  const storeResult = pipelineStore(process.env);
   if (!storeResult.ok) {
     report.outcome = "not_configured";
     report.missing = storeResult.missing;

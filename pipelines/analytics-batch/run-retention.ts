@@ -10,10 +10,10 @@
  * information no upstream feed will serve again.
  */
 
+import { pipelineStore } from "@busstops/pipeline-core/src/runner-store.js";
 import { writeFileSync } from "node:fs";
 import {
   ArtifactStore,
-  r2StoreFromEnv,
   RETENTION_CLASSES,
   R2_OPTIONAL_PUBLISH_LIMIT_BYTES,
   positiveNumberFromEnv,
@@ -38,7 +38,7 @@ async function main(): Promise<number> {
   const dryRun = process.argv.includes("--dry-run");
   const report: Record<string, unknown> = { startedAt: now.toISOString(), dryRun };
 
-  const storeResult = r2StoreFromEnv(process.env);
+  const storeResult = pipelineStore(process.env);
   if (!storeResult.ok) {
     report.outcome = "not_configured";
     report.missing = storeResult.missing;
