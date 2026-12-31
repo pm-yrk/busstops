@@ -1,0 +1,39 @@
+name: Preview storage health
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/storage-health.yml
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check account access and timetable availability without writing
+        env:
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.error
+          root = 'https://api.cloudflare.com/client/v4/accounts/' + os.environ['ACCOUNT']
+          for path in ['/r2/metrics','/r2/buckets/busstops-artifacts-preview/objects/manifests/network/index/current.json']:
+              req = urllib.request.Request(root+path, headers={'Authorization':'Bearer '+os.environ['TOKEN']})
+              try:
+                  with urllib.request.urlopen(req,timeout=15) as res:
+                      print(path, res.status)
+              except urllib.error.HTTPError as exc:
+                  data = exc.read(4096)
+                  try:
+                      errors = json.loads(data).get('errors',[])
+                  except ValueError:
+                      errors = []
+                  print(path, exc.code, [e.get('code') for e in errors])
+                  for word in ['billing','payment','disabled','suspended','subscription','authentication','authorization','permission','enable','account locked','access denied']:
+                      if word in data.decode(errors='ignore').lower():
+                          print('Category:',word)
+                  print('::warning::Preview storage check blocked (HTTP %d)' % exc.code)
+          PY
