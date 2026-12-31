@@ -1,0 +1,36 @@
+name: Free timetable and three-day coverage
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - scripts/free/timetable.py
+      - .github/workflows/free-timetable.yml
+  schedule:
+    - cron: "14 2,14 * * *"
+permissions:
+  contents: read
+concurrency:
+  group: free-timetable
+  cancel-in-progress: false
+jobs:
+  timetable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build public route files and verify service dates
+        env:
+          BODS_API_KEY: ${{ secrets.BODS_API_KEY }}
+        run: python3 scripts/free/timetable.py yorkshire
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Publish only static timetable data to an isolated Pages branch
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx --no-install wrangler pages deploy timetable --project-name busstops --branch timetable --commit-dirty=true
