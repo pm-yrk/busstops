@@ -1,3 +1,4 @@
+import { distinctVisits } from "../components/FreeBoards.js";
 import { it, expect } from "vitest";
 import { type MapVehicleSummary } from "@busstops/contracts";
 import { match, clock, hhmm, type Pack } from "./free-data.js";
@@ -43,4 +44,10 @@ it("resolves overnight services in UK local time", () => {
     clock({ dates: ["2026-06-30", "2026-07-01"], regions: {} }, new Date("2026-06-30T23:10:00Z")),
   ).toEqual([87000, 600]);
   expect(hhmm(87000)).toBe("00:10");
+});
+
+it("collapses duplicate timetable rows without merging destinations", () => {
+  const visit = { line: "UK075", when: 1200, time: "10:40", dest: "Nelson Street" };
+  const other = { ...visit, dest: "Victoria" };
+  expect(distinctVisits([visit, visit, other, { ...visit }])).toEqual([visit, other]);
 });

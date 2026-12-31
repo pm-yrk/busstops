@@ -132,13 +132,24 @@ export function FreeVehicle({
 }
 
 type Visit = { when: number; line: string; time: string; dest: string };
+export function distinctVisits(visits: Visit[]) {
+  return [...new Map(visits.map((v) => [JSON.stringify([v.when, v.line, v.dest]), v])).values()]
+    .sort((a, b) => a.when - b.when || a.line.localeCompare(b.line) || a.dest.localeCompare(b.dest))
+    .slice(0, 12);
+}
 async function stopInfo(code: string) {
   const [entry, index] = await Promise.all([board(code), timetable()]);
   if (!entry) throw Error("Stop not covered");
   const [name, lat, lon, services] = entry,
     times = clock(index, new Date());
   const visits: Visit[] = [];
-  const tasks = services.slice(0, 12).map(async ([area, line]) => {
+  // Cross-region routes can appear in several extracts. Check each line
+  // before spending the remaining requests on alternate regions.
+  const lines = new Map(services.map(([area, line]) => [line, area]));
+  const ordered = [...services].sort(
+    ([a, x], [b, y]) => Number(b === lines.get(y)) - Number(a === lines.get(x)),
+  );
+  const tasks = ordered.slice(0, 12).map(async ([area, line]) => {
     const data = await route(index, area, line);
     const id = data.stops.findIndex((s) => s[0] === code);
     for (const [mask, head, seq] of data.trips) {
@@ -152,7 +163,7 @@ async function stopInfo(code: string) {
             when,
             line,
             time: hhmm(at),
-            dest: head || data.stops[seq[seq.length - 1]![0]]![1],
+            dest: data.stops[seq[seq.length - 1]![0]]![1] || head,
           });
       }
     }
@@ -162,7 +173,7 @@ async function stopInfo(code: string) {
     name,
     lat,
     lon,
-    visits: visits.sort((a, b) => a.when - b.when).slice(0, 12),
+    visits: distinctVisits(visits),
     partial: services.length > 12 || result.some((r) => r.status === "rejected"),
   };
 }
